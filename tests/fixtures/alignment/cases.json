@@ -1,0 +1,258 @@
+{
+  "cases": [
+    {
+      "name": "missing_chapter",
+      "supported": true,
+      "source": [
+        {
+          "title": "Chapter 1",
+          "paragraphs": [
+            "Kaladin walked across the plains.",
+            "Shallan looked at the sky."
+          ]
+        },
+        {
+          "title": "Chapter 2",
+          "paragraphs": [
+            "The Stormlight faded."
+          ]
+        },
+        {
+          "title": "Chapter 3",
+          "paragraphs": [
+            "They returned to the Warcamp."
+          ]
+        }
+      ],
+      "target": [
+        {
+          "title": "第一章",
+          "paragraphs": [
+            "卡拉丁走过平原。",
+            "沙兰望向天空。"
+          ]
+        },
+        {
+          "title": "第三章",
+          "paragraphs": [
+            "他们在黎明前回到了战营。"
+          ]
+        }
+      ],
+      "expected_chapters": [
+        [
+          0,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "expected_paragraphs": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "digit_anchor",
+      "supported": true,
+      "source": [
+        {
+          "title": "Chapter 1",
+          "paragraphs": [
+            "The first paragraph mentions 101 and contains a fairly long opening sentence.",
+            "The middle paragraph is medium length but has no numbers at all.",
+            "The final paragraph mentions 303 and closes the chapter with a short line."
+          ]
+        }
+      ],
+      "target": [
+        {
+          "title": "第一章",
+          "paragraphs": [
+            "第一段提到了 101，并且有一个比较长的开头句子。",
+            "最后一段提到了 303，并用一句短话结束了这一章。"
+          ]
+        }
+      ],
+      "expected_chapters": [
+        [
+          0,
+          0
+        ]
+      ],
+      "expected_paragraphs": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          1
+        ]
+      ]
+    },
+    {
+      "name": "hard_no_anchor",
+      "supported": true,
+      "source": [
+        {
+          "title": "Chapter 1",
+          "paragraphs": [
+            "Alpha beta gamma delta epsilon zeta eta theta.",
+            "Iota kappa lambda mu nu xi omicron pi.",
+            "Rho sigma tau upsilon phi chi psi omega."
+          ]
+        }
+      ],
+      "target": [
+        {
+          "title": "第一章",
+          "paragraphs": [
+            "甲 乙 丙 丁 戊 己 庚 辛。",
+            "壬 癸 子 丑 寅 卯 辰 巳。"
+          ]
+        }
+      ],
+      "expected_chapters": [
+        [
+          0,
+          0
+        ]
+      ],
+      "expected_paragraphs": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          1
+        ]
+      ]
+    },
+    {
+      "name": "merged_paragraph",
+      "supported": false,
+      "source": [
+        {
+          "title": "Chapter 1",
+          "paragraphs": [
+            "A long first paragraph with many words and details.",
+            "A second paragraph that continues the same scene.",
+            "A third paragraph that ends the scene."
+          ]
+        }
+      ],
+      "target": [
+        {
+          "title": "第一章",
+          "paragraphs": [
+            "第一段很长的文字，包含许多词和细节，并且继续同一个场景。",
+            "第三段结束了这个场景。"
+          ]
+        }
+      ],
+      "expected_chapters": [
+        [
+          0,
+          0
+        ]
+      ],
+      "expected_paragraphs": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          1
+        ]
+      ]
+    },
+    {
+      "name": "split_paragraph",
+      "supported": false,
+      "source": [
+        {
+          "title": "Chapter 1",
+          "paragraphs": [
+            "A single paragraph that will be split into two target paragraphs.",
+            "The final paragraph."
+          ]
+        }
+      ],
+      "target": [
+        {
+          "title": "第一章",
+          "paragraphs": [
+            "一个将被拆成两段的原文段落（上）。",
+            "一个将被拆成两段的原文段落（下）。",
+            "最后一段。"
+          ]
+        }
+      ],
+      "expected_chapters": [
+        [
+          0,
+          0
+        ]
+      ],
+      "expected_paragraphs": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          1,
+          2
+        ]
+      ]
+    }
+  ]
+}
