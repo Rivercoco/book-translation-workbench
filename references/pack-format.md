@@ -53,7 +53,7 @@ The .btpack extension is a local convention, not a standard. A pack is a ZIP wit
   },
   "alignment": {"included": true, "paragraphs": 1240},
   "rights": {"glossary": "CC-BY-4.0", "alignment": "private", "source_text": "user-owned"},
-  "tool": {"name": "book-translation-workbench", "version": "1.0"},
+  "tool": {"name": "book-translation-workbench", "version": "1.1"},
   "files": {"glossary.csv": "sha256:..."}
 }
 ~~~

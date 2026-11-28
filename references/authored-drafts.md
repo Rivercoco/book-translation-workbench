@@ -13,11 +13,13 @@ bt draft import ./book/out/sample-draft.jsonl --project ./book
 bt sample build --project ./book
 # Present the trial HTML together with the sample glossary CSV, then record approval.
 bt sample approve --project ./book
-bt draft export --project ./book --chapter ch01 --out ./ch01.jsonl
-# Fill the remaining target fields in ch01.jsonl.
-bt draft import ./ch01.jsonl --project ./book
-# Repeat for other chapters, then run formal QA and export.
+bt resume --project ./book --out ./batch.jsonl --json
+# Read the returned context and fill target in the exported batch.
+bt draft import ./batch.jsonl --project ./book
+# Repeat until the draft is complete, then inspect the paragraph queue.
 bt qa --project ./book
+bt review list --project ./book --json
+# Resolve relevant findings after checking the source.
 bt build --project ./book
 ```
 
