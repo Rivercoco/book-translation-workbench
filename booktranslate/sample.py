@@ -86,6 +86,29 @@ def _inputs(project: Path) -> tuple[dict, dict, list[dict], dict, list[dict]]:
     return manifest, state, selected, names.plan(project, manifest, config), names.legacy_terms(glossary.load(project), config)
 
 
+def annotate_idioms(project: Path, entries: list) -> dict:
+    """Record contextual examples for the reader to approve with the sample."""
+    _, state, selected, _, _ = _inputs(project)
+    index = {row["id"]: visible_text(row["marked"]) for row in selected}
+    if not isinstance(entries, list) or len(entries) > 16:
+        raise ValueError("sample idioms must be a JSON array of at most sixteen entries")
+    normalized = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("sample idiom must be an object")
+        keys = ("paragraph", "source", "target", "note")
+        if not all(isinstance(entry.get(key), str) and entry[key].strip() for key in keys):
+            raise ValueError("sample idiom needs paragraph, source, target and note")
+        item = {key: entry[key].strip() for key in keys}
+        if item["source"] not in index.get(item["paragraph"], "") or any(len(item[key]) > 320 for key in keys):
+            raise ValueError("sample idiom must cite source text in the current excerpt")
+        normalized.append(item)
+    if normalized != state.get("idioms", []):
+        state.update(idioms=normalized, status="prepared")
+        write_json(_file(project), state)
+    return {"idioms": len(normalized)}
+
+
 def _key(project: Path, manifest: dict, state: dict, selected: list[dict], plan: dict, rows: list[dict]) -> str:
     # Reuse the same source, applicable terms and annotation inputs as a
     # regular request, while keeping excerpt API drafts out of final caches.
@@ -104,11 +127,14 @@ def generate(project: Path, provider: Any) -> dict:
         raise ValueError("glossary is not frozen; run: bt glossary apply")
     provider.target_lang = manifest["book"]["target_lang"]
     out = {}
-    for request in translate.chapter_requests(project, state["chapter"], selected, rows,
-                                              translate.translation_profile(provider, manifest), name_plan=plan):
+    profile = translate.translation_profile(provider, manifest)
+    for request in translate.chapter_requests(project, state["chapter"], selected, rows, profile, name_plan=plan):
         for target in translate._translate_chunk(provider, request["chunk"], request["terms"], request["context"]):
             out[target["id"]] = target["text"]
-    state["api"] = {"key": _key(project, manifest, state, selected, plan, rows), "targets": out}
+    # Keep a provider identity for a future session without saving the API
+    # endpoint URL or its credentials in the project.
+    state["api"] = {"key": _key(project, manifest, state, selected, plan, rows), "targets": out,
+                    "profile": {key: profile[key] for key in ("provider", "model", "endpoint_hash")}}
     state["status"] = "prepared"
     write_json(_file(project), state)
     return {"paragraphs": len(out)}
@@ -142,10 +168,15 @@ def _review(project: Path) -> tuple[dict, dict, list[dict], list[str], str]:
             if visible.count(target + note) != 1:
                 raise ValueError(f"sample paragraph {pid}: first-mention label {target + note!r} is missing or repeated")
         rendered.append(annotated)
+    by_id = {row["id"]: visible_text(text) for row, text in zip(selected, rendered, strict=True)}
+    for item in state.get("idioms", []):
+        if item["target"] not in by_id[item["paragraph"]]:
+            raise ValueError("sample idiom rendering differs from the draft: " + item["paragraph"])
     highlights, _ = terms(project, manifest, selected)
     fingerprint = sha256_text(canonical_json([
         state["rows"], manifest["book"]["target_lang"], rendered, highlights,
         manifest.get("workflow", {}).get("style", ""),
+        *([state["idioms"]] if state.get("idioms") else []),
     ]))
     return manifest, state, selected, rendered, fingerprint
 
@@ -182,6 +213,26 @@ def build(project: Path) -> dict:
             original = etree.SubElement(section, "p", {"class": "source", "lang": book.get("source_lang") or "und"})
             _set_content(original, row["marked"], tokens)
         _set_content(etree.SubElement(section, "p", lang=target), text, tokens)
+    style = manifest.get("workflow", {}).get("style", "")
+    idioms = state.get("idioms", [])
+    if style or idioms:
+        # Treat translator-provided notes as text so HTML in the manuscript
+        # or notes cannot inject executable content into the preview.
+        review = etree.SubElement(body, "aside")
+        captions = {"zh-Hans": ("文风与语气", "待确认的俚语与惯用语"),
+                    "zh-Hant": ("文風與語氣", "待確認的俚語與慣用語"),
+                    "en": ("Style and voice", "Idioms for review")}
+        style_title, idiom_title = captions[locale(target)]
+        if style:
+            etree.SubElement(review, "h2").text = style_title
+            etree.SubElement(review, "p").text = style
+        if idioms:
+            etree.SubElement(review, "h2").text = idiom_title
+            listing = etree.SubElement(review, "ul")
+            for entry in idioms:
+                etree.SubElement(listing, "li").text = (
+                    f'{entry["paragraph"]} · {entry["source"]} → {entry["target"]} · {entry["note"]}'
+                )
     paths = [project / "out" / name for name in ("sample.html", "sample-glossary.csv", "sample-glossary.json")]
     with ExitStack() as stack:
         for path in paths:
@@ -197,7 +248,7 @@ def build(project: Path) -> dict:
              for row, text in zip(selected, rendered, strict=True)
              for code, note in semantic.risks(visible_text(row["marked"]), visible_text(text), english_to_chinese=language_checks)]
     return {"path": str(paths[0]), "glossary": [str(p) for p in paths[1:]], "terms": count,
-            "paragraphs": len(selected), "status": state["status"],
+            "paragraphs": len(selected), "status": state["status"], "style": style, "idioms": idioms,
             "language_checks": {"english_to_chinese": language_checks}, "semantic_risks": risks}
 
 
@@ -206,8 +257,12 @@ def approve(project: Path) -> dict:
     if state.get("status") not in {"ready", "approved"} or state.get("fingerprint") != fingerprint:
         raise ValueError("build the current sample before approving it")
     state["status"] = "approved"
+    state["approved_style"] = manifest.get("workflow", {}).get("style", "")
     write_json(_file(project), state)
-    return {"status": state["status"], "target_lang": manifest["book"]["target_lang"]}
+    from .editorial import accept_current
+    accept_current(project, {row["id"] for row in state["rows"]})
+    return {"status": state["status"], "target_lang": manifest["book"]["target_lang"],
+            "style": state["approved_style"], "idioms": state.get("idioms", [])}
 
 
 def pending(project: Path) -> bool:

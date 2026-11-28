@@ -2,4 +2,4 @@
 
 # Use one runtime identity for the CLI and newly written project and pack metadata.
 TOOL_NAME = "book-translation-workbench"
-__version__ = "1.0"
+__version__ = "1.1"

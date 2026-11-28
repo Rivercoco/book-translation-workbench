@@ -75,6 +75,8 @@ def chapter_requests(
     """Build requests and content keys from the same inputs used by cache and QA."""
     summary_path = project / "work" / "summaries" / (chapter_id + ".md")
     summary = summary_path.read_text(encoding="utf-8").strip() if summary_path.exists() else ""
+    from .editorial import context_notes
+
     requests: list[dict[str, Any]] = []
     cursor = 0
     for chunk in chunk_paragraphs(paragraphs):
@@ -89,6 +91,12 @@ def chapter_requests(
         style = profile.get("style", "")
         context = "\n".join(part for part in (("Reader's style: " + style) if style else "", summary,
                                                 glossary_mod.character_card(relevant_people), previous) if part)
+        if profile.get("provider") == "openai":
+            notes = context_notes(project, chunk)
+            if notes:
+                excerpt = "\n".join(f'{note["paragraph"]} [{note["kind"]}] {note["text"]}' for note in notes)
+                context = "\n".join(filter(None, (context,
+                    "Earlier translation notes for context. Idiom examples apply to their original situations:", excerpt)))
         strict_terms = [(row["source"], row["target"], row.get("aliases", "")) for row in hits if row.get("locked") == "true"]
         # The full parsed paragraph includes plain text, inline attributes and source hashes.
         # Do not use the global glossary version here. Unrelated edits should reuse this block.

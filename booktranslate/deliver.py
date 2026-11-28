@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from . import glossary, names
+from . import editorial, glossary, names
 from .formats import build_document, mark_built, validate_output
 from .markup import visible_text
 from .util import atomic_output, now_iso, read_json, sha256_file, slugify, write_csv, write_json
@@ -124,6 +124,7 @@ def books(project: Path, requested: list[tuple[Path, bool]], *, preview: bool, e
                 source.extend(read_json(project / "work" / "text" / (ch["id"] + ".json"), []))
             glossary_count = write_terms(project, manifest, source, staged[sidecars[0]], staged[sidecars[1]], scope="full")
             report = read_json(project / "qa.json", {})
+            reviews = editorial.queue(project, qa_report=report)
             write_json(staged[sidecars[2]], {
                 "created": now_iso(), "target_lang": manifest["book"]["target_lang"],
                 "chapters": chapter_ids, "translated_paragraphs": len(source),
@@ -134,6 +135,10 @@ def books(project: Path, requested: list[tuple[Path, bool]], *, preview: bool, e
                 ],
                 "source_notices": manifest.get("source_preflight", {}).get("issues", []),
                 "warnings": report.get("warnings", []),
+                "editorial_review": [
+                    {key: item[key] for key in ("id", "paragraph", "kind", "note", "status")}
+                    for item in reviews
+                ],
                 "semantic_review": [{"id": item["id"], "code": item["code"], "note": item["note"]}
                                     for item in report.get("semantic_risks", [])],
             })

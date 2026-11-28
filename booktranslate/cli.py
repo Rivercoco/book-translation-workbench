@@ -10,7 +10,7 @@ from typing import Any
 
 from . import TOOL_NAME, __version__, capabilities as capabilities_mod, entities as entities_mod, estimate as estimate_mod, glossary as glossary_mod, pack as pack_mod, qa as qa_mod, registry as registry_mod, translate as translate_mod
 from . import names as names_mod
-from . import deliver, sample as sample_mod, workflow
+from . import deliver, editorial, sample as sample_mod, workflow
 from .budget import BudgetLedger
 from .draft import apply_drafts, export_draft, import_draft
 from .epub_preflight import source_errors
@@ -120,6 +120,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", parents=[common], help="show project status")
     p_status.set_defaults(func=cmd_status)
+
+    p_resume = sub.add_parser("resume", parents=[common], help="recover the next draft batch and its context")
+    p_resume.add_argument("--paragraphs", type=int, default=8)
+    p_resume.add_argument("--out", type=Path, help="write only the selected draft rows as JSONL")
+    p_resume.set_defaults(func=cmd_resume)
+
+    p_notes = sub.add_parser("notes", parents=[common], help="save paragraph-anchored context notes")
+    p_notes.add_argument("file", type=Path)
+    p_notes.set_defaults(func=cmd_notes)
+
+    p_review = sub.add_parser("review", help="read or record paragraph-level editorial reviews")
+    reviews = p_review.add_subparsers(dest="review_command", required=True)
+    listing = reviews.add_parser("list", parents=[common])
+    listing.add_argument("--chapter")
+    listing.add_argument("--all", action="store_true", help="include resolved findings")
+    listing.set_defaults(func=cmd_review_list)
+    flagged = reviews.add_parser("add", parents=[common])
+    flagged.add_argument("paragraph")
+    flagged.add_argument("--kind", choices=editorial.REVIEW_KINDS, required=True)
+    flagged.add_argument("--note", required=True)
+    flagged.set_defaults(func=cmd_review_add)
+    resolved = reviews.add_parser("resolve", parents=[common])
+    resolved.add_argument("id")
+    resolved.add_argument("--note", required=True)
+    resolved.set_defaults(func=cmd_review_resolve)
 
     p_align = sub.add_parser("align", parents=[common], help="detect capabilities, select backend, or preview alignment")
     p_align.add_argument("--source")
@@ -272,6 +297,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sgenerate = esub.add_parser("translate", parents=[common], help="translate the sample with the selected API")
     _add_budget(p_sgenerate)
     p_sgenerate.set_defaults(func=cmd_sample_generate)
+    p_idioms = esub.add_parser("idioms", parents=[common], help="attach contextual idiom examples to the trial")
+    p_idioms.add_argument("file", type=Path)
+    p_idioms.set_defaults(func=cmd_sample_idioms)
     esub.add_parser("build", parents=[common], help="build trial reading and its glossary").set_defaults(func=cmd_sample_build)
     esub.add_parser("approve", parents=[common], help="record the reader's approval").set_defaults(func=cmd_sample_approve)
 
@@ -465,6 +493,7 @@ def cmd_book_set(args: argparse.Namespace) -> int:
     if args.sample_policy is not None:
         manifest.setdefault("workflow", {})["sample_policy"] = args.sample_policy
     if args.style is not None:
+        editorial.checkpoint(project)
         manifest.setdefault("workflow", {})["style"] = args.style.strip()
     if args.toc_labels is not None:
         labels = read_json(args.toc_labels.expanduser())
@@ -506,6 +535,40 @@ def cmd_status(args: argparse.Namespace) -> int:
     data["api_budget"] = BudgetLedger(project, None).summary()
     data["progress"] = workflow.progress(project)
     _emit(args, data, json.dumps(data, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    out = args.out.expanduser().resolve() if args.out else None
+    result = editorial.resume(_find_project(args.project), args.paragraphs, out)
+    _emit(args, result, json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_notes(args: argparse.Namespace) -> int:
+    data = editorial.add_notes(_find_project(args.project), read_json(args.file.expanduser()))
+    _emit(args, data, f"saved {data['saved']} context notes")
+    return 0
+
+
+def cmd_review_list(args: argparse.Namespace) -> int:
+    findings = editorial.queue(_find_project(args.project))
+    rows = [item for item in findings if (args.all or item["status"] == "pending")
+            and (not args.chapter or item["paragraph"].startswith(args.chapter + ":"))]
+    _emit(args, rows, "\n".join(
+        f"{item['id']} {item['paragraph']} {item['kind']} {item['status']} — {item['note']}" for item in rows))
+    return 0
+
+
+def cmd_review_add(args: argparse.Namespace) -> int:
+    data = editorial.flag(_find_project(args.project), args.paragraph, args.kind, args.note)
+    _emit(args, data, "flagged paragraph " + data["paragraph"] + " for review")
+    return 0
+
+
+def cmd_review_resolve(args: argparse.Namespace) -> int:
+    data = editorial.resolve(_find_project(args.project), args.id, args.note)
+    _emit(args, data, "resolved " + data["id"])
     return 0
 
 
@@ -774,6 +837,12 @@ def cmd_sample_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sample_idioms(args: argparse.Namespace) -> int:
+    data = sample_mod.annotate_idioms(_find_project(args.project), read_json(args.file.expanduser()))
+    _emit(args, data, f"recorded {data['idioms']} trial idiom examples")
+    return 0
+
+
 def cmd_sample_build(args: argparse.Namespace) -> int:
     result = sample_mod.build(_find_project(args.project))
     _emit(args, result, "built sample and sample glossary -> " + result["path"])
@@ -870,7 +939,8 @@ def main(argv: list[str] | None = None) -> int:
             cmd_glossary_apply, cmd_glossary_reuse, cmd_glossary_deprecate, cmd_glossary_entities, cmd_glossary_collisions,
             cmd_reference_add, cmd_reference_set, cmd_reference_remove, cmd_reference_migrate,
             cmd_series_init, cmd_translate, cmd_names_import, cmd_draft_export, cmd_draft_import, cmd_draft_apply, cmd_qa, cmd_build,
-            cmd_sample_prepare, cmd_sample_generate, cmd_sample_build, cmd_sample_approve,
+            cmd_sample_prepare, cmd_sample_generate, cmd_sample_build, cmd_sample_approve, cmd_sample_idioms,
+            cmd_resume, cmd_notes, cmd_review_list, cmd_review_add, cmd_review_resolve,
             cmd_pack_save, cmd_pack_import, cmd_pack_decline,
         }
         if args.func == cmd_init:
@@ -886,7 +956,13 @@ def main(argv: list[str] | None = None) -> int:
             with project_write_lock(project):
                 return int(args.func(args))
         elif args.func in project_writers and not (getattr(args, "capabilities", False) or getattr(args, "inspect_contents", False)):
-            with project_write_lock(_find_project(args.project)):
+            project = _find_project(args.project)
+            with project_write_lock(project):
+                # Snapshot applicable conventions before a mutation. Later
+                # review can reconstruct changed paragraphs from this baseline.
+                if args.func in {cmd_glossary_extract, cmd_glossary_apply, cmd_glossary_reuse,
+                                  cmd_glossary_deprecate, cmd_names_import, cmd_pack_import}:
+                    editorial.checkpoint(project)
                 return int(args.func(args))
         return int(args.func(args))
     except BudgetExceeded as exc:
