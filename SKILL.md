@@ -6,10 +6,14 @@ description: >-
   series terminology, short trials, bilingual editions, and resumable export.
   可使用用户提供的译本、双语书或术语表，交付试译、正式译本和可复用术语表。
 metadata:
-  version: "1.0"
+  version: "1.1"
 ---
 
 # 书译工坊
+
+For an existing translation project, start with `BT resume --project PATH --json`
+and act on the reported phase. Read [resuming and editorial review](references/editorial.md)
+for saved context, note input and the paragraph review queue.
 
 The user can name the book to translate, attach any optional references and
 specify a target language if desired. For example, “用这两份译本作参考，把《科尔协议》译成简体中文。”
@@ -98,7 +102,11 @@ BT sample build --project PATH
 
 `sample prepare` defaults to four consecutive body paragraphs. Select a
 representative chapter and offset when the first pages are front matter or
-unrepresentative. Follow the output edition for the trial. When both were
+unrepresentative. Prefer a passage that exercises both narrative voice and
+dialogue when available. Save the proposed style with `BT book set --style`.
+Use `BT sample idioms FILE` for contextual examples from that passage, with
+their proposed renderings and reasons. Rebuild after changes and present
+the reading sample with its review notes and sample glossary. Follow the output edition for the trial. When both were
 selected, show the bilingual trial so the reader can compare the texts.
 Link the trial HTML and its sample-only glossary CSV together. Highlight
 unresolved terminology or quality issues and explain which language checks
@@ -116,12 +124,18 @@ The API trial is cached separately because the full pass uses larger context.
 
 ## 4. Finish, verify and deliver
 
-Translate the remaining content in chapter-sized batches, checking
-`BT status --json` for the remaining and affected paragraphs. Use
-`BT draft apply` after terminology changes and review existing passages
-affected by updated evidence or style. Do not silently overwrite accepted
-drafts. If a conversation ends or the endpoint stops, keep the project and
-report the exact progress shown by the CLI.
+For authored translation, use `BT resume --out PATH --json` to select the
+next missing paragraphs and recover applicable terms, nearby text and saved
+notes. Import the batch and record only chapter facts or dialogue decisions
+that affect later passages, using source paragraph IDs. Preserve intentional
+ambiguity and use prior idiom decisions as contextual examples. The API route
+uses the same applicable notes for its own translation blocks.
+
+After terminology or style changes, use `BT review list --json` to locate
+affected paragraphs. Review against the source and record a decision after
+each correction or verified acceptance. Keep the project if work stops.
+Report exact written, pending-review and untranslated scope when resuming
+or handing off.
 
 ```bash
 BT qa --project PATH

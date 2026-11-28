@@ -6,6 +6,8 @@
 
 你可以先看试译，再决定是否继续翻译全书。同一份译稿可以导出纯译本、双语对照本或两种版本。正式导出的术语表可以带到同系列的下一卷继续使用。
 
+**1.1 版**新增了跨会话续译和段落复核队列。试阅也可以同时确认文风和具体语境下的俚语译法。
+
 ## 安装
 
 书译工坊需要 Python 3.10 或更高版本，以及 lxml 5 或更高版本。进入仓库根目录或解压后的发布目录，运行以下命令准备 Python 环境并检查版本。
@@ -35,9 +37,9 @@ python scripts/bt.py --version
 参考资料和成品版本都可以省略。你没有指定目标语言时，如果意图清楚，Skill 会沿用你的任务语言。如果任务说明或相关参考资料涉及多种语言，或者目标语言仍不明确，Skill 会请你确认。你没有指定成品版本时，Skill 也会询问你要纯译本、双语对照本，还是两种都要。
 
 1. **检查原书。** 脚本检查阅读顺序，并报告缺失内容、纯图片页和需要修复的标记。
-2. **审阅试译。** Skill 通常会选取四个连续段落，并提供 HTML 试阅和对应的样本术语表。你可以先确认译文风格和关键术语，也可以明确要求跳过试译或试译后自动继续。
-3. **从保存的进度续译。** 脚本会保存译稿和段落编号。如果翻译中断，你可以把原项目目录交给 Agent，让它基于已有译稿继续。
-4. **检查并导出成品。** 脚本会检查缺译、格式占位符和锁定术语，再正式导出。默认情况下，成品、CSV 和 JSON 术语表以及覆盖报告都会保存在项目的 `out/` 目录。
+2. **审阅试译。** Skill 通常会选取四个连续段落，并提供 HTML 试阅和对应的样本术语表。试阅可以附上文风约定和俚语例句。你可以对照译文确认语气、关键术语和俚语译法，也可以明确要求跳过试译或试译后自动继续。
+3. **从保存的进度续译。** 翻译中断后，你可以在新会话里把同一个项目目录交给 Agent。脚本会定位下一批未译段落，并带回文风约定、邻近原文与译稿、适用术语，以及译者已保存的相关章节笔记。
+4. **复核并导出成品。** 你可以按段落查看翻译风险，或者回看受术语及文风变更影响的译文。脚本会检查缺译、格式占位符和锁定术语，再正式导出。覆盖报告会记录复核状态。默认情况下，成品、CSV 和 JSON 术语表以及覆盖报告都会保存在项目的 `out/` 目录。
 
 ## 术语与 EPUB 处理
 
@@ -54,9 +56,11 @@ python scripts/bt.py --version
 python scripts/bt.py start ./novel.epub --project ./novel-translation --target zh-Hans --output-edition both
 python scripts/bt.py preflight --project ./novel-translation
 python scripts/bt.py status --project ./novel-translation --json
+python scripts/bt.py resume --project ./novel-translation --json
+python scripts/bt.py review list --project ./novel-translation --json
 ```
 
-你可以按[译稿导入流程](references/authored-drafts.md)提交人工或 Agent 翻译的段落。若你选择使用兼容 OpenAI Chat Completions 的接口，可参考[接口配置说明](references/setup.md)。脚本会把所选操作涉及的书稿片段发送给该接口。引导流程只提醒你保持服务额度充足。默认由当前 Agent 翻译，你无需另行提供翻译接口的密钥。
+你可以查看[续译、试译确认与段落复核](references/editorial.md)的操作说明，并按[译稿导入流程](references/authored-drafts.md)提交人工或 Agent 翻译的段落。若你选择使用兼容 OpenAI Chat Completions 的接口，可参考[接口配置说明](references/setup.md)。脚本会把所选操作涉及的书稿片段发送给该接口。引导流程只提醒你保持服务额度充足。默认由当前 Agent 翻译，你无需另行提供翻译接口的密钥。
 
 ## 支持范围
 

@@ -6,6 +6,9 @@ Book Translation Workbench is an agent skill and Python CLI for translating book
 
 You can review a short trial before starting the full translation. The same draft can produce a translation-only edition, a bilingual edition, or both. The final export includes a glossary you can reuse for the next volume.
 
+**Version 1.1** adds project-based resumption, a paragraph review queue, and
+trial approval that includes style and idiom choices.
+
 ## Install
 
 You need Python 3.10 or later and `lxml` 5 or later. From the repository root or the extracted release folder, run the following commands to prepare a Python environment and check the CLI version.
@@ -36,9 +39,9 @@ I want both a translation-only and a bilingual edition.
 The reference and edition choice are optional. If you omit the target language, the skill can use the language of your request when the intended target is clear. It asks you to choose if the request or relevant references mix languages or leave the target ambiguous. The skill also asks which edition you want if you have yet to choose one.
 
 1. **Check the source.** The workbench checks the reading order and reports missing content, image-only pages, and markup that needs repair.
-2. **Review a short trial.** The skill provides an HTML preview and a glossary for the excerpt, which normally covers four consecutive paragraphs. Review the tone and important terms before the agent continues. You can ask the agent to skip the trial or to continue automatically after preparing it.
-3. **Resume from the saved project.** The CLI keeps drafts and source paragraph IDs. If you stop midway, give the agent the same project directory to continue from the saved work.
-4. **Export and review.** The CLI checks for missing paragraphs, broken markup placeholders, and violations of locked terminology before formal export. The guided workflow places finished books, CSV and JSON glossaries, and a coverage report in the project's `out/` directory by default.
+2. **Review a short trial.** The skill provides an HTML preview and a glossary for the excerpt, which normally covers four consecutive paragraphs. The preview can include the agreed style and examples of how idioms are rendered in context. Confirm the current preview before the agent continues. You can ask the agent to skip the trial or to continue automatically after preparing it.
+3. **Resume from the saved project.** Give the agent the same project directory in a new conversation. The CLI finds the next untranslated batch and brings back the saved style, nearby text, applicable terms, and relevant notes that the translator has recorded.
+4. **Review and export.** The paragraph queue lets you revisit translation risks and passages affected by a terminology or style change. The CLI checks for missing paragraphs, broken markup placeholders, and violations of locked terminology before formal export. The coverage report includes review statuses. The guided workflow places finished books, CSV and JSON glossaries, and a coverage report in the project's `out/` directory by default.
 
 ## Terminology and EPUB handling
 
@@ -55,9 +58,11 @@ From the repository root, you can start a project and inspect its status.
 python scripts/bt.py start ./novel.epub --project ./novel-translation --target zh-Hans --output-edition both
 python scripts/bt.py preflight --project ./novel-translation
 python scripts/bt.py status --project ./novel-translation --json
+python scripts/bt.py resume --project ./novel-translation --json
+python scripts/bt.py review list --project ./novel-translation --json
 ```
 
-You can follow the [authored draft workflow](references/authored-drafts.md) to import a human or agent's translation. If you choose an OpenAI-compatible Chat Completions endpoint, follow the [provider setup](references/setup.md). That route sends the excerpts required by the selected operation to the endpoint. The guided flow reminds you to keep the service quota sufficient and asks for no price information. The default agent route requires no separate translation API key.
+See [resuming and editorial review](references/editorial.md) for context notes, sample approval, and the review queue. You can follow the [authored draft workflow](references/authored-drafts.md) to import a human or agent's translation. If you choose an OpenAI-compatible Chat Completions endpoint, follow the [provider setup](references/setup.md). That route sends the excerpts required by the selected operation to the endpoint. The guided flow reminds you to keep the service quota sufficient and asks for no price information. The default agent route requires no separate translation API key.
 
 ## Supported formats and limits
 

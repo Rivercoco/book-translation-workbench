@@ -10,7 +10,7 @@ from .draft import records as draft_records
 from . import names, semantic
 from .markup import visible_text
 from .translate import PROMPT_VERSION, chapter_requests, glossary_frozen, index_translations, marked_text, paragraph_issue
-from .util import atomic_write_text, now_iso, read_json, write_json
+from .util import atomic_write_text, now_iso, read_json, sha256_text, write_json
 
 
 class QualityError(RuntimeError):
@@ -133,22 +133,27 @@ def run_qa(
             if mock:
                 continue
             source_text = visible_text(src)
+            # Bind an editorial finding to the exact authored draft used in
+            # this report, even when the output adds a first-mention label.
+            draft = drafts.get(pid, {}) if drafts is not None else {}
+            identity = {"source_hash": paragraph["source_hash"],
+                        "target_hash": sha256_text(draft.get("target", target))}
             if chinese and not allow_untranslated and _latin_ratio(visible) > 0.7 and re.search(r"[A-Za-z]", source_text):
                 warnings.append("%s: possible untranslated paragraph %s" % (cid, pid))
                 stats["untranslated"] += 1
-                risks.append(semantic.item(cid, pid, "untranslated", "核对残留原文或保留的专名", source_text, visible))
+                risks.append(dict(semantic.item(cid, pid, "untranslated", "核对残留原文或保留的专名", source_text, visible), **identity))
             # English words normally take many more characters than Chinese.
             # Length is only a signal for substantive paragraphs, not headings.
             ratio = len(visible) / max(1, len(source_text))
             if len(source_text) >= 35 and (ratio < (0.2 if chinese else 0.35) or ratio > 3.0):
                 warnings.append("%s: unusual length ratio %.2f at %s" % (cid, ratio, pid))
             for code, note in semantic.risks(source_text, visible, english_to_chinese=english and chinese):
-                risks.append(semantic.item(cid, pid, code, note, source_text, visible))
+                risks.append(dict(semantic.item(cid, pid, code, note, source_text, visible), **identity))
             kind = semantic.sample_kind(source_text) if english and chinese else ""
             if kind and kind not in sampled:
                 sampled.add(kind)
                 note = "核对说话人、受话人和发言归属" if kind == "speaker" else "核对动作、实施者和结果"
-                samples.append(semantic.item(cid, pid, kind, note, source_text, visible))
+                samples.append(dict(semantic.item(cid, pid, kind, note, source_text, visible), **identity))
 
     seen_targets: dict[str, tuple[str, str]] = {}
     seen_sources: dict[str, str] = {}
