@@ -9,6 +9,8 @@ from .markup import insert_visible_suffix, visible_text
 from .util import read_json, write_json
 
 STYLES = ("off", "short-first", "full-first")
+ROLES = ("full", "short", "alias")
+LABEL_FIELDS = ("$source_short", "$source_full", "$target_full")
 ORIGINS = ("reference", "editorial", "user", "model")
 
 
@@ -45,7 +47,7 @@ def validate_config(project: Path, data: dict) -> None:
                 value = form.get(key)
                 if not isinstance(value, str) or not value or value.strip() != value or "\n" in value or "\r" in value:
                     raise ValueError("invalid name form " + key)
-            if form["role"] not in {"full", "short", "alias"} or not isinstance(form.get("case_sensitive", False), bool):
+            if form["role"] not in ROLES or not isinstance(form.get("case_sensitive", False), bool):
                 raise ValueError("invalid name form role or case_sensitive value")
             source = form["source"].casefold()
             if source in sources:
@@ -61,6 +63,17 @@ def validate_config(project: Path, data: dict) -> None:
                 raise ValueError("reference provenance needs a locator: " + form["source"])
         if roles.count("full") != 1 or roles.count("short") > 1:
             raise ValueError("each entity needs exactly one full form and at most one short form")
+        first_mention = entity.get("first_mention", {})
+        if not isinstance(first_mention, dict) or set(first_mention) - set(ROLES):
+            raise ValueError("first_mention must map full, short or alias to a list of labels")
+        for labels in first_mention.values():
+            if not isinstance(labels, list) or len(labels) > 4 or any(
+                not isinstance(label, str) or not label.strip() or len(label) > 160
+                or label != label.strip() or "\n" in label or "\r" in label
+                or (label.startswith("$") and label not in LABEL_FIELDS)
+                for label in labels
+            ):
+                raise ValueError("invalid first_mention labels for " + entity["id"])
 
     manifest = read_json(project / "manifest.json", {}) or {}
     if not manifest.get("chapters"):
@@ -87,6 +100,31 @@ def legacy_terms(rows: list[dict[str, Any]], data: dict[str, Any]) -> list[dict[
             # Preserve any unrelated form in an existing compound glossary row.
             result.append(dict(row, source=available[0], aliases=";".join(available[1:])))
     return result
+
+
+def _first_mention(entity: dict, form: dict, legacy_style: str) -> str:
+    """Resolve explicit labels separately from the current form's body translation."""
+    full = next(item for item in entity["forms"] if item["role"] == "full")
+    short = next((item["source"] for item in entity["forms"] if item["role"] == "short"), "")
+    fields = {"$source_short": short, "$source_full": full["source"], "$target_full": full["target"]}
+    overrides = entity.get("first_mention", {})
+    if form["role"] in overrides:
+        # Explicit rules skip missing fields and duplicate labels, including
+        # a source abbreviation identical to the target in the body.
+        seen = {form["target"].casefold()}
+        labels = []
+        for value in overrides[form["role"]]:
+            label = fields.get(value, value)
+            if label and label.casefold() not in seen:
+                labels.append(label)
+                seen.add(label.casefold())
+    elif legacy_style != "off":
+        # Keep legacy output byte-for-byte when no override was given.
+        labels = [short, full["source"]] if legacy_style == "short-first" else [full["source"], short]
+        labels = [label for label in labels if label]
+    else:
+        labels = []
+    return "（" + "，".join(labels) + "）" if labels else ""
 
 
 def plan(project: Path, manifest: dict[str, Any], data: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -131,13 +169,8 @@ def plan(project: Path, manifest: dict[str, Any], data: dict[str, Any]) -> dict[
                 if eid in seen or (explicit and explicit != pid):
                     continue
                 seen.add(eid)
-                if data["annotation"] == "off":
-                    continue
-                full = next(item["source"] for item in entity["forms"] if item["role"] == "full")
-                short = next((item["source"] for item in entity["forms"] if item["role"] == "short"), "")
-                order = (short, full) if data["annotation"] == "short-first" else (full, short)
-                suffix = "（" + "，".join(name for name in order if name) + "）"
-                notes.append((form["target"], suffix))
+                if suffix := _first_mention(entity, form, data["annotation"]):
+                    notes.append((form["target"], suffix))
             if hits or notes:
                 result[pid] = {"terms": list(hits), "locked": [item for item in hits.values() if item], "notes": notes}
     missing = [eid for eid, entity in entities.items() if entity.get("first_id") and eid not in seen]
