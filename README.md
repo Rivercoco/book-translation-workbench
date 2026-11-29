@@ -18,6 +18,11 @@ Separate tables show the sentences and terms that benefit from comparison.
 Readers can choose a listed wording or supply their own.
 See [guided trial review](references/sample-review.md).
 
+**Version 1.2.3** keeps full-book Agent tasks moving from trial approval
+through delivery. A separate table compares important terms from anywhere
+in the book. Formal export checks confirmed omissions and unresolved priority
+findings. The English-to-Chinese checks recognize more legitimate paraphrases.
+
 ## Install
 
 You need Python 3.10 or later and `lxml` 5 or later. From the repository root or the extracted release folder, run the following commands to prepare a Python environment and check the CLI version.
