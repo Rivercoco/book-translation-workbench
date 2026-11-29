@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "book-translation-workbench"
-version = "1.1"
+version = "1.2.2"
 description = "Glossary-first book translation workflow for DSH (EPUB/TXT/MD/HTML)"
 requires-python = ">=3.10"
 dependencies = ["lxml>=5.0"]

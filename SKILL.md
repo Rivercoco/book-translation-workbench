@@ -6,7 +6,7 @@ description: >-
   series terminology, short trials, bilingual editions, and resumable export.
   可使用用户提供的译本、双语书或术语表，交付试译、正式译本和可复用术语表。
 metadata:
-  version: "1.1"
+  version: "1.2.2"
 ---
 
 # 书译工坊
@@ -21,6 +21,26 @@ Use the current agent to translate by default. Use Python 3.10+ with lxml.
 In the commands below, replace `BT` with `python "<skill-dir>/scripts/bt.py"`
 and pass `--project PATH` when running outside the translation project.
 
+## Ask clear questions when a reader decision is needed
+
+Read [reader questions and example wording](references/user-interaction.md)
+before asking for any choice or confirmation. Use the reader's language.
+In the question itself, explain why you are asking, what changes with each
+option, and what happens without an answer. Keep button labels short.
+Offer only feasible choices. Reuse explicit or saved decisions.
+If an interface preselects an option, put the actual default or recommendation
+first and verify the submitted answer. Preselection, dismissal and silence
+are not approval. Use a plain-text question if the choice UI cannot present
+the options clearly.
+
+The default is translation by the current agent in batches. Mention division
+among other agents only when relevant and supported. When offering it, put
+current-agent translation first unless the reader has already explicitly
+chosen parallel drafting. Explain the possible speed gain and the need to
+review voice, shared terms and cross-chapter details. Start delegated work
+only after an explicit request or submitted choice. While awaiting a required
+decision, continue only work that does not depend on that decision.
+
 ## 1. Resolve inputs and choices
 
 - Identify the target book, the references and any scope already requested.
@@ -32,7 +52,7 @@ and pass `--project PATH` when running outside the translation project.
   the user's request when it and the relevant reference languages are
   unambiguous and compatible. If the request, the relevant references, or the
   combination mixes languages or conflicting writing varieties, explicitly
-  ask “你希望译文使用哪种语言？” before translating. A bilingual reference
+  ask which language to use and briefly explain what made it unclear before translating. A bilingual reference
   counts as multilingual. Exclude the original book itself, quoted titles,
   names and abbreviations from this inference. Also ask when the inferred
   target is the same language and writing variety as the original, or when
@@ -43,8 +63,10 @@ and pass `--project PATH` when running outside the translation project.
   with `BT book set` if the original language is missing or incorrect.
 - If the reader has not already chosen an edition, ask once whether they
   want a target-language edition, a bilingual edition, or both. Honor the saved
-  project choice on resume. When no answer is possible, use target-only and
-  mention that choice. Both editions use the same translated paragraphs.
+  project choice on resume. Explain that a bilingual copy shows original and
+  translated paragraphs. If asking is unavailable, save target-only and say
+  so before building the trial. Both editions use the same translated
+  paragraphs.
 - Default to a trial of one short contiguous passage for review. Honor an
   explicit request to skip the trial (`skip`) or automatically continue
   after preview (`auto`). Do not infer permission to skip from silence.
@@ -68,8 +90,15 @@ this workflow. See [EPUB preflight](references/epub-preflight.md).
   choices by their actual origin. In a default review, show only conflicts
   that materially affect the reading or reuse of the translation. Keep
   differing names and abbreviations distinct, and retain reference locators.
-  For a Chinese translation whose first-mention annotation is enabled, the
-  default order is translated name（source short form，source full form）.
+  For important or disputed names, use `BT names find` to check the original
+  and supplied references first. Follow [name research and review](references/terminology-research.md)
+  to record evidence, configure body renderings and choose the first-mention
+  labels separately. When the user explicitly requests online verification,
+  use an available browser or search tool for public sources and record the
+  findings. Use only the terms needed for the search.
+  Shortlist material disputes and present their evidence with the trial.
+  Show the effect and evidence for each plausible choice. Save approved wording
+  with `BT names decide` before confirming the trial.
   If the user supplies a glossary from a previous delivery, import its JSON
   with `BT glossary reuse FILE` and review the applicable terms in this book.
   Run `BT glossary apply` to freeze the glossary before drafting, even when
@@ -105,19 +134,19 @@ representative chapter and offset when the first pages are front matter or
 unrepresentative. Prefer a passage that exercises both narrative voice and
 dialogue when available. Save the proposed style with `BT book set --style`.
 Use `BT sample idioms FILE` for contextual examples from that passage, with
-their proposed renderings and reasons. Rebuild after changes and present
-the reading sample with its review notes and sample glossary. Follow the output edition for the trial. When both were
-selected, show the bilingual trial so the reader can compare the texts.
-Link the trial HTML and its sample-only glossary CSV together. Highlight
-unresolved terminology or quality issues and explain which language checks
-apply. Structural and completeness checks are language-independent.
-Language-specific meaning checks focus on English-to-Chinese and do not
-guarantee literary quality. Review unsupported language pairs against the
-source in the trial. If all parties agree to a style, record it with
-`BT book set --style TEXT` and use it in subsequent drafts.
+their proposed renderings and reasons. In the default `review` workflow, present the sample and its glossary with
+concrete prompts about tone, wording, and names. Follow the [guided trial
+review](references/sample-review.md). Use two short tables for sentences
+worth discussing and disputed terms. Show the original context, explain
+what each option changes, and note the current or suggested choice. Offer
+a custom wording and ask whether a decision applies here or to similar
+passages. Leave out comparison rows when the draft has no meaningful
+alternative. When both output editions were selected, show the bilingual
+trial. Explain the language-specific checks that apply.
 
-In the default `review` workflow, apply the user's corrections, regenerate
-the trial and record approval with `BT sample approve` after confirmation.
+Record explicit decisions, revise the trial, and rebuild it before calling
+`BT sample approve` after the user confirms. Save agreed book-wide style
+with `BT book set --style TEXT` and read it when continuing.
 For `auto`, present the trial and glossary and continue. For `skip`, proceed
 directly. Authored trial paragraphs are reusable for the final translation.
 The API trial is cached separately because the full pass uses larger context.
