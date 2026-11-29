@@ -7,7 +7,7 @@ from typing import Any
 
 from lxml import etree
 
-from . import glossary, names, semantic, translate
+from . import glossary, names, sample_review, semantic, term_evidence, translate
 from .deliver import terms, write_terms
 from .draft import export_draft, records
 from .epub import _set_content
@@ -109,6 +109,29 @@ def annotate_idioms(project: Path, entries: list) -> dict:
     return {"idioms": len(normalized)}
 
 
+def set_choices(project: Path, data: list) -> dict:
+    _, state, selected, _, _ = _inputs(project)
+    previous = state.get("sentences", [])
+    choices = sample_review.proposals(data, selected, previous)
+    if choices != previous:
+        state.update(sentences=choices, status="prepared")
+        write_json(_file(project), state)
+    return {"sentences": choices}
+
+
+def choose(project: Path, case: str, text: str, scope: str) -> dict:
+    _, state, _, _, _ = _inputs(project)
+    rows = state.get("sentences", [])
+    choice = sample_review.decision(rows, case, text, scope)
+    for row in rows:
+        if row["id"] == case and row.get("decision") != choice:
+            row["decision"] = choice
+            state["status"] = "prepared"
+            write_json(_file(project), state)
+            break
+    return {"id": case, "decision": choice}
+
+
 def _key(project: Path, manifest: dict, state: dict, selected: list[dict], plan: dict, rows: list[dict]) -> str:
     # Reuse the same source, applicable terms and annotation inputs as a
     # regular request, while keeping excerpt API drafts out of final caches.
@@ -140,7 +163,7 @@ def generate(project: Path, provider: Any) -> dict:
     return {"paragraphs": len(out)}
 
 
-def _review(project: Path) -> tuple[dict, dict, list[dict], list[str], str]:
+def _review(project: Path) -> tuple[dict, dict, list[dict], list[str], list[dict], str]:
     manifest, state, selected, plan, legacy = _inputs(project)
     if not translate.glossary_frozen(manifest):
         raise ValueError("glossary is not frozen; run: bt glossary apply")
@@ -172,13 +195,18 @@ def _review(project: Path) -> tuple[dict, dict, list[dict], list[str], str]:
     for item in state.get("idioms", []):
         if item["target"] not in by_id[item["paragraph"]]:
             raise ValueError("sample idiom rendering differs from the draft: " + item["paragraph"])
+    sentence_choices = state.get("sentences", [])
+    sample_review.check_decisions(sentence_choices, by_id)
     highlights, _ = terms(project, manifest, selected)
+    name_review = term_evidence.review(project)
     fingerprint = sha256_text(canonical_json([
         state["rows"], manifest["book"]["target_lang"], rendered, highlights,
         manifest.get("workflow", {}).get("style", ""),
         *([state["idioms"]] if state.get("idioms") else []),
+        *([name_review] if name_review else []),
+        *([sentence_choices] if sentence_choices else []),
     ]))
-    return manifest, state, selected, rendered, fingerprint
+    return manifest, state, selected, rendered, name_review, fingerprint
 
 
 def _safe_tokens(row: dict) -> dict:
@@ -191,7 +219,7 @@ def _safe_tokens(row: dict) -> dict:
 
 
 def build(project: Path) -> dict:
-    manifest, state, selected, rendered, fingerprint = _review(project)
+    manifest, state, selected, rendered, name_review, fingerprint = _review(project)
     book = manifest["book"]
     target = book["target_lang"]
     bilingual = book.get("output_edition") != "target-only"
@@ -202,7 +230,11 @@ def build(project: Path) -> dict:
     etree.SubElement(head, "title").text = title
     etree.SubElement(head, "style").text = (
         "body{max-width:42rem;margin:3rem auto;padding:0 1rem;font:1.12rem/1.8 serif}"
-        "section{margin:1.25rem 0}p{margin:.25rem 0}.source{color:#526173;font-size:.95em}"
+        "section,aside{margin:1.25rem 0}p{margin:.25rem 0}.source{color:#526173;font-size:.95em}"
+        ".review-scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:31rem;font-size:.9em}"
+        "caption{text-align:left;font-size:1.25em;font-weight:bold;margin:.5rem 0}"
+        "th,td{border:1px solid #b7b7b7;padding:.65rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}"
+        "th[scope=col]{background:#f0f2f4}td ul{margin:0;padding-left:1.35rem}"
     )
     body = etree.SubElement(root, "body")
     etree.SubElement(body, "h1").text = title
@@ -233,6 +265,10 @@ def build(project: Path) -> dict:
                 etree.SubElement(listing, "li").text = (
                     f'{entry["paragraph"]} · {entry["source"]} → {entry["target"]} · {entry["note"]}'
                 )
+    sentence_choices = state.get("sentences", [])
+    draft = {row["id"]: visible_text(text) for row, text in zip(selected, rendered, strict=True)}
+    sample_review.render(body, target, book.get("source_lang") or "und", sentence_choices, name_review, draft,
+                         guided=manifest.get("workflow", {}).get("sample_policy") == "review")
     paths = [project / "out" / name for name in ("sample.html", "sample-glossary.csv", "sample-glossary.json")]
     with ExitStack() as stack:
         for path in paths:
@@ -249,20 +285,29 @@ def build(project: Path) -> dict:
              for code, note in semantic.risks(visible_text(row["marked"]), visible_text(text), english_to_chinese=language_checks)]
     return {"path": str(paths[0]), "glossary": [str(p) for p in paths[1:]], "terms": count,
             "paragraphs": len(selected), "status": state["status"], "style": style, "idioms": idioms,
-            "language_checks": {"english_to_chinese": language_checks}, "semantic_risks": risks}
+            "language_checks": {"english_to_chinese": language_checks}, "semantic_risks": risks,
+            "name_review": name_review, "sentence_review": sentence_choices}
 
 
 def approve(project: Path) -> dict:
-    manifest, state, _, _, fingerprint = _review(project)
+    manifest, state, _, _, name_review, fingerprint = _review(project)
     if state.get("status") not in {"ready", "approved"} or state.get("fingerprint") != fingerprint:
         raise ValueError("build the current sample before approving it")
+    if manifest.get("workflow", {}).get("sample_policy") == "review":
+        waiting = [row["id"] for row in state.get("sentences", []) if not row.get("decision")]
+        if waiting:
+            raise ValueError("record a decision for sentence review cases before approving: " + ", ".join(waiting))
+        awaiting = [item["source"] for item in name_review if not item["decision"]]
+        if awaiting:
+            raise ValueError("record a decision for shortlisted names before approving: " + ", ".join(awaiting))
     state["status"] = "approved"
     state["approved_style"] = manifest.get("workflow", {}).get("style", "")
     write_json(_file(project), state)
     from .editorial import accept_current
     accept_current(project, {row["id"] for row in state["rows"]})
     return {"status": state["status"], "target_lang": manifest["book"]["target_lang"],
-            "style": state["approved_style"], "idioms": state.get("idioms", [])}
+            "style": state["approved_style"], "idioms": state.get("idioms", []),
+            "sentence_review": state.get("sentences", [])}
 
 
 def pending(project: Path) -> bool:

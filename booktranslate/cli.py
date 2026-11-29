@@ -10,7 +10,7 @@ from typing import Any
 
 from . import TOOL_NAME, __version__, capabilities as capabilities_mod, entities as entities_mod, estimate as estimate_mod, glossary as glossary_mod, pack as pack_mod, qa as qa_mod, registry as registry_mod, translate as translate_mod
 from . import names as names_mod
-from . import deliver, editorial, sample as sample_mod, workflow
+from . import deliver, editorial, sample as sample_mod, term_evidence, workflow
 from .budget import BudgetLedger
 from .draft import apply_drafts, export_draft, import_draft
 from .epub_preflight import source_errors
@@ -222,7 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_extract.add_argument("--reference-pair-spec", type=Path, action="append", default=[],
                            help="JSON pair definition with per-work identity, volume and chapter map")
     p_extract.add_argument("--glossary", help="user-provided glossary CSV (locked)")
-    p_extract.add_argument("--web", action="store_true", help="reserved: web evidence (phase 2)")
+    p_extract.add_argument("--web", action="store_true", help="legacy flag; record verified findings with bt names evidence --allow-web")
     _add_budget(p_extract)
     p_extract.set_defaults(func=cmd_glossary_extract)
 
@@ -269,6 +269,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_nshow.add_argument("--source", default="", help="filter by an exact original form")
     p_nshow.set_defaults(func=cmd_names_show)
 
+    p_nfind = nsub.add_parser("find", parents=[common], help="search the source and local references for terms")
+    p_nfind.add_argument("source")
+    p_nfind.add_argument("--also", action="append", default=[], help="search an additional spellout or rendering")
+    p_nfind.add_argument("--reference", type=Path, action="append", default=[], help="search these local files")
+    p_nfind.add_argument("--limit", type=int, default=8, help="maximum results per document")
+    p_nfind.set_defaults(func=cmd_names_find)
+    p_nevidence = nsub.add_parser("evidence", parents=[common], help="record terminology evidence")
+    p_nevidence.add_argument("file", type=Path)
+    p_nevidence.add_argument("--allow-web", action="store_true", help="accept agent-verified web sources in this file")
+    p_nevidence.set_defaults(func=cmd_names_evidence)
+    p_nshortlist = nsub.add_parser("shortlist", parents=[common], help="select high-impact terms for the trial")
+    p_nshortlist.add_argument("file", type=Path)
+    p_nshortlist.set_defaults(func=cmd_names_shortlist)
+    p_nreview = nsub.add_parser("review", parents=[common], help="inspect the trial shortlist or one term")
+    p_nreview.add_argument("--source", default="")
+    p_nreview.set_defaults(func=cmd_names_review)
+    p_ndecide = nsub.add_parser("decide", parents=[common], help="record a reader-approved form and its provenance")
+    p_ndecide.add_argument("source")
+    p_ndecide.add_argument("target")
+    p_ndecide.add_argument("--note", required=True)
+    p_ndecide.add_argument("--evidence-id", default="")
+    p_ndecide.set_defaults(func=cmd_names_decide)
+
     p_translate = sub.add_parser("translate", parents=[common], help="translate the book")
     p_translate.add_argument("--sample", type=int, default=0, help="only the first N chapters")
     p_translate.add_argument("--force", action="store_true")
@@ -300,6 +323,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_idioms = esub.add_parser("idioms", parents=[common], help="attach contextual idiom examples to the trial")
     p_idioms.add_argument("file", type=Path)
     p_idioms.set_defaults(func=cmd_sample_idioms)
+    p_schoices = esub.add_parser("choices", parents=[common], help="attach sample sentence alternatives")
+    p_schoices.add_argument("file", type=Path)
+    p_schoices.set_defaults(func=cmd_sample_choices)
+    p_schoose = esub.add_parser("choose", parents=[common], help="save the reader's chosen sentence wording")
+    p_schoose.add_argument("id")
+    p_schoose.add_argument("text")
+    p_schoose.add_argument("--scope", choices=("passage", "book"), default="passage")
+    p_schoose.set_defaults(func=cmd_sample_choose)
     esub.add_parser("build", parents=[common], help="build trial reading and its glossary").set_defaults(func=cmd_sample_build)
     esub.add_parser("approve", parents=[common], help="record the reader's approval").set_defaults(func=cmd_sample_approve)
 
@@ -698,7 +729,7 @@ def _pair_specs(args: argparse.Namespace) -> list[dict[str, Any]]:
 def cmd_glossary_extract(args: argparse.Namespace) -> int:
     project = _find_project(args.project)
     if args.web:
-        print("note: --web is reserved for phase 2; continuing without web evidence", file=sys.stderr)
+        print("note: no search is performed; use bt names evidence --allow-web to record agent-verified web findings", file=sys.stderr)
     pairs = _pair_specs(args)
     require_budget = any(pair.get("same_work") for pair in pairs) and capabilities_mod.selected_backend(project) == "llm"
     provider = _provider(args, project, require_budget=require_budget)
@@ -783,6 +814,36 @@ def cmd_names_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_names_find(args: argparse.Namespace) -> int:
+    result = term_evidence.find(_find_project(args.project), args.source, args.also, args.reference, args.limit)
+    _emit(args, result, json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_names_evidence(args: argparse.Namespace) -> int:
+    result = term_evidence.record(_find_project(args.project), read_json(args.file.expanduser()), allow_web=args.allow_web)
+    _emit(args, result, f"recorded {result['new']} observations ({result['duplicates']} duplicates)")
+    return 0
+
+
+def cmd_names_shortlist(args: argparse.Namespace) -> int:
+    result = term_evidence.shortlist(_find_project(args.project), read_json(args.file.expanduser()))
+    _emit(args, result, f"shortlisted {len(result['shortlist'])} terms for review")
+    return 0
+
+
+def cmd_names_review(args: argparse.Namespace) -> int:
+    result = term_evidence.review(_find_project(args.project), args.source)
+    _emit(args, result, json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_names_decide(args: argparse.Namespace) -> int:
+    result = term_evidence.decide(_find_project(args.project), args.source, args.target, args.note, args.evidence_id)
+    _emit(args, result, f"confirmed {result['source']} → {result['target']}")
+    return 0
+
+
 def cmd_translate(args: argparse.Namespace) -> int:
     project = _find_project(args.project)
     if sample_mod.pending(project):
@@ -840,6 +901,18 @@ def cmd_sample_generate(args: argparse.Namespace) -> int:
 def cmd_sample_idioms(args: argparse.Namespace) -> int:
     data = sample_mod.annotate_idioms(_find_project(args.project), read_json(args.file.expanduser()))
     _emit(args, data, f"recorded {data['idioms']} trial idiom examples")
+    return 0
+
+
+def cmd_sample_choices(args: argparse.Namespace) -> int:
+    result = sample_mod.set_choices(_find_project(args.project), read_json(args.file.expanduser()))
+    _emit(args, result, f"recorded {len(result['sentences'])} sentence review cases")
+    return 0
+
+
+def cmd_sample_choose(args: argparse.Namespace) -> int:
+    result = sample_mod.choose(_find_project(args.project), args.id, args.text, args.scope)
+    _emit(args, result, "recorded sentence choice for " + args.id)
     return 0
 
 
@@ -940,7 +1013,9 @@ def main(argv: list[str] | None = None) -> int:
             cmd_reference_add, cmd_reference_set, cmd_reference_remove, cmd_reference_migrate,
             cmd_series_init, cmd_translate, cmd_names_import, cmd_draft_export, cmd_draft_import, cmd_draft_apply, cmd_qa, cmd_build,
             cmd_sample_prepare, cmd_sample_generate, cmd_sample_build, cmd_sample_approve, cmd_sample_idioms,
+            cmd_sample_choices, cmd_sample_choose,
             cmd_resume, cmd_notes, cmd_review_list, cmd_review_add, cmd_review_resolve,
+            cmd_names_evidence, cmd_names_shortlist, cmd_names_decide,
             cmd_pack_save, cmd_pack_import, cmd_pack_decline,
         }
         if args.func == cmd_init:

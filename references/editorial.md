@@ -58,8 +58,8 @@ The file is a JSON array.
 ```
 
 Run `bt sample build` to check examples against the actual excerpt and put
-them next to the style and reading sample. Show the HTML and sample glossary
-to the reader. After any revisions, rebuild and record explicit confirmation
+them next to the style and reading sample. Show the HTML and sample glossary to the reader. Use the [trial question
+examples](user-interaction.md#trial-and-approval) to explain their choices. After any revisions, rebuild and record explicit confirmation
 using `bt sample approve`. With an API trial, regenerate the trial when the
 style used to produce it changes. Skip the idiom step if the chosen passage
 has no material idiom. In automatic sample mode disclose that the examples

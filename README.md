@@ -6,8 +6,17 @@ Book Translation Workbench is an agent skill and Python CLI for translating book
 
 You can review a short trial before starting the full translation. The same draft can produce a translation-only edition, a bilingual edition, or both. The final export includes a glossary you can reuse for the next volume.
 
-**Version 1.1** adds project-based resumption, a paragraph review queue, and
-trial approval that includes style and idiom choices.
+**Version 1.2** adds local terminology lookup, evidence-linked review of selected
+names in the trial, and per-name first-mention labels. It retains project-based
+resumption and paragraph-level editorial review. Version 1.2.1 explains
+the consequences of each reader choice before asking for an answer. Current-agent
+translation is the default when independent and parallel drafting are offered.
+See [reader questions and examples](references/user-interaction.md).
+
+**Version 1.2.2** adds guided trial questions about tone, wording and terms.
+Separate tables show the sentences and terms that benefit from comparison.
+Readers can choose a listed wording or supply their own.
+See [guided trial review](references/sample-review.md).
 
 ## Install
 
@@ -45,10 +54,12 @@ The reference and edition choice are optional. If you omit the target language, 
 
 ## Terminology and EPUB handling
 
-- The skill can consult existing translations, bilingual editions, series references, and glossaries. It can keep written forms and abbreviations distinct and record the evidence behind a rendering. When first-mention notes are enabled for a Chinese translation, the short form precedes the full name, as in `联合国太空司令部（UNSC，United Nations Space Command）`.
+- The skill can consult existing translations, bilingual editions, series references, and glossaries. It can keep written forms and abbreviations distinct and record the evidence behind a rendering. When first-mention notes are enabled for a Chinese translation, the inherited format places the source short form before the full name. Individual forms can specify a different note, as in `联合国太空司令部（UNSC，United Nations Space Command）`.
 - Separate editions of the same work can be aligned by chapter and by groups of paragraphs. The workbench reports uncertain or unmatched passages for review. [Reference alignment](references/alignment.md)
 - The EPUB preflight handles common entity problems such as `&nbsp;` and reports unresolved markup and coverage gaps. Formal EPUB exports check for new broken local links and anchors. [EPUB preflight and EPUBCheck](references/epub-preflight.md)
 - You can import a delivered glossary JSON into another project with the same target language using `bt glossary reuse FILE`. Review its entries against the new book before locking terms. [Glossary and draft workflow](references/authored-drafts.md)
+
+- The CLI can find spellings and candidate translations in supplied references. For disputed terms, the trial can show the alternatives, their sources, and the proposed rendering. [Terminology research and review](references/terminology-research.md)
 
 ## Run the CLI directly
 
