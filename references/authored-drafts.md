@@ -101,7 +101,10 @@ Explicit forms take precedence over overlapping entries in older glossary
 rows. The short form uses case-sensitive matching by default. Override
 `case_sensitive` on a form when the source requires it.
 
-Choose `short-first`, `full-first` or `off`. When enabled, a label is
+Choose `short-first`, `full-first` or `off` as the inherited setting.
+To override it for a particular name and first source form, use the
+[`first_mention` rules](terminology-research.md#body-rendering-and-first-mention-labels).
+When enabled, a label is
 added to the first occurrence in source reading order. Set `first_id` to
 override that occurrence when an exact spelling is ambiguous earlier in
 the book. The importer verifies that the chosen paragraph contains a form.
