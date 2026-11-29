@@ -7,7 +7,7 @@ from typing import Any
 from . import glossary as glossary_mod
 from .epub_preflight import source_errors
 from .draft import records as draft_records
-from . import names, semantic
+from . import editorial, names, semantic
 from .markup import visible_text
 from .translate import PROMPT_VERSION, chapter_requests, glossary_frozen, index_translations, marked_text, paragraph_issue
 from .util import atomic_write_text, now_iso, read_json, sha256_text, write_json
@@ -138,7 +138,9 @@ def run_qa(
             draft = drafts.get(pid, {}) if drafts is not None else {}
             identity = {"source_hash": paragraph["source_hash"],
                         "target_hash": sha256_text(draft.get("target", target))}
-            if chinese and not allow_untranslated and _latin_ratio(visible) > 0.7 and re.search(r"[A-Za-z]", source_text):
+            if (chinese and not allow_untranslated and _latin_ratio(visible) > 0.7
+                    and re.search(r"[A-Za-z]", source_text)
+                    and not semantic.localized_original_title(source_text, visible)):
                 warnings.append("%s: possible untranslated paragraph %s" % (cid, pid))
                 stats["untranslated"] += 1
                 risks.append(dict(semantic.item(cid, pid, "untranslated", "核对残留原文或保留的专名", source_text, visible), **identity))
@@ -175,8 +177,16 @@ def run_qa(
 
     structure_errors = list(hard)
     hard.extend(term_errors)
+    # Confirmed findings are human/Agent comparisons tied to source and
+    # rewrite fingerprints. Heuristics alone remain advisory.
+    defects = [item for item in editorial.queue(project, qa_report={})
+               if item["priority"] == "blocking" and item["status"] == "pending"] if not hard else []
+    hard.extend(f'{item["paragraph"]}: confirmed semantic defect {item["id"]} — {item["note"]}' for item in defects)
     result = {"ok": not hard, "hard": hard, "structural_errors": structure_errors, "terminology_errors": term_errors,
               "warnings": warnings, "semantic_risks": risks, "semantic_samples": samples,
+              "confirmed_defects": [{"id": item["id"], "paragraph": item["paragraph"], "note": item["note"],
+                                     "source_excerpt": item["source_excerpt"]} for item in defects],
+              "revision": editorial.revision(project, manifest),
               "language_checks": {"english_to_chinese": english and chinese, "possible_untranslated_latin": chinese},
               "stats": stats, "partial": partial, "at": now_iso()}
     write_json(project / "qa.json", result)
@@ -213,6 +223,11 @@ def write_report(project: Path, result: dict[str, Any]) -> None:
     lines.extend(["- " + item for item in result["structural_errors"]] or ["- 无"])
     lines.extend(["", "## 术语错误", ""])
     lines.extend(["- " + item for item in result["terminology_errors"]] or ["- 无"])
+    lines.extend(["", "## 尚未修正的已确认语义问题", ""])
+    lines.extend(f'- {item["paragraph"]} · {item["source_excerpt"]} · {item["note"]}'
+                 for item in result["confirmed_defects"])
+    if not result["confirmed_defects"]:
+        lines.append("- 无")
     lines.extend(["", "## 语义风险与抽查", ""])
     lines.extend(f"- {item['id']} · {item['note']}" for item in result["semantic_risks"])
     lines.append(f"- 建议核对 {len(result['semantic_samples'])} 段对话或动作。qa.json 提供对应原文和译文。")

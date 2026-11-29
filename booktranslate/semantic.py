@@ -15,6 +15,21 @@ _DIGITS = {key: value for value, group in enumerate(("零〇", "一", "二两", 
 _SCALES = {"十": 10, "百": 100, "千": 1000, "万": 10000, "亿": 100000000}
 _EN_NEG = re.compile(r"\b(?:not|never|no|nothing|nobody|neither|without|cannot|\w+n['’]t)\b", re.I)
 _ZH_NEG = re.compile(r"没有|毫无|未曾|从未|并未|不能|并非|并不|绝不|不会|不了|没|无|不见|不可|不再|不知|不想|不(?:是|做|敢|愿|肯|让)|未[能必有见到免]")
+# A lexical discrepancy is useful when a clause explicitly negates a
+# proposition. Modifiers like "invisible", "without" and "not to comment"
+# commonly have affirmative equivalents and are left to editorial sampling.
+_EN_EXPLICIT_NEG = re.compile(
+    r"\b(?:never|cannot|\w+n['’]t|(?:do|does|did|is|are|was|were|has|have|had|will|would|can|could|should|must)\s+not)\b"
+    r"|^\W*no\s+(?=\w)", re.I,
+)
+_ZH_EXPLICIT_NEG = re.compile(r"没有|毫无|未曾|从未|并未|不能|并非|并不|绝不|不会|不是|不再")
+_FULL_TURN = re.compile(r"\b360\s*(?:°|degrees?\b)", re.I)
+_VESSEL_PURSUIT = re.compile(
+    r"\b(?:clos(?:e[sd]?|ing)\s+in\s+on|chas(?:e[sd]?|ing)|pursu(?:e[sd]?|ing))\s+"
+    r"(?:[A-Za-z]+(?:[’'-][A-Za-z]+)?\s+){0,4}(?:ship|ships|freighter|frigate|vessel|craft|boat)\b", re.I,
+)
+_PURSUIT_ZH = re.compile(r"追赶|追击|追上|尾随|逼近|追近|追逐|迫近|越追|追向|追了|靠近")
+_VESSEL_ZH = re.compile(r"舰|船|艇|飞行器|号")
 # Normalize only the glyph variants used by the QA dictionaries. This
 # affects comparison text, not the manuscript or the saved translation.
 _ZH_COMPARE = str.maketrans("兩萬億點沒無從並絕會見讓鐘時頭", "两万亿点没无从并绝会见让钟时头")
@@ -74,7 +89,12 @@ def risks(source: str, target: str, *, english_to_chinese: bool) -> list[tuple[s
     dst_numbers = {Decimal(m.group().replace(",", "")) for m in _NUMBER.finditer(_VERSION.sub(r"\1", target))}
     if english_to_chinese:
         dst_numbers.update(_chinese_number(m.group()) for m in _CHINESE.finditer(target))
-    if missing := src_numbers - dst_numbers:
+    missing = src_numbers - dst_numbers
+    if english_to_chinese and re.search(r"四面八方|全方位|一整圈|全周", target) and _FULL_TURN.search(source):
+        # Preserve any independent use of the number elsewhere in the source.
+        if not any(Decimal(m.group().replace(",", "")) == 360 for m in _NUMBER.finditer(_FULL_TURN.sub("", source))):
+            missing.discard(Decimal(360))
+    if missing:
         result.append(("number", "核对原文数值 " + "、".join(str(number) for number in sorted(missing))))
     if english_to_chinese:
         for en, zh in _UNITS.values():
@@ -85,9 +105,24 @@ def risks(source: str, target: str, *, english_to_chinese: bool) -> list[tuple[s
         # Restrict polarity checks to straightforward clauses, where opposite
         # wording is particularly expensive to miss and cheap to verify.
         words = re.findall(r"[A-Za-z]+", source)
-        if 5 <= len(words) <= 30 and bool(_EN_NEG.search(source)) != bool(_ZH_NEG.search(target)):
+        explicit_mismatch = ((_EN_EXPLICIT_NEG.search(source) and not _ZH_NEG.search(target))
+                             or (_ZH_EXPLICIT_NEG.search(target) and not _EN_NEG.search(source)))
+        if 5 <= len(words) <= 30 and explicit_mismatch:
             result.append(("polarity", "请核对否定、双重否定或意译是否改变原意"))
+        if scene := _VESSEL_PURSUIT.search(source):
+            pursuit_clauses = [clause for clause in re.split(r"[。.!?;,\n]", target) if _PURSUIT_ZH.search(clause)]
+            # A vessel elsewhere in the paragraph may be the pursuer. Check
+            # the translated pursuit clause and let a reviewer accept anaphora.
+            if pursuit_clauses and not any(_VESSEL_ZH.search(clause) for clause in pursuit_clauses):
+                result.append(("clause_object", "核对追击对象是否保留 · " + scene.group()))
     return result
+
+
+def localized_original_title(source: str, target: str) -> bool:
+    """A localized 'Original title:' label may intentionally retain its value."""
+    prefix = re.fullmatch(r"\s*Original title:\s*(\S.*?)\s*", source, re.I)
+    label = re.fullmatch(r"\s*(?:原书名|原書名|原名|原文書名|原文书名)\s*[:：]\s*(\S.*?)\s*", target)
+    return bool(prefix and label and prefix[1] == label[1])
 
 
 def sample_kind(source: str) -> str:

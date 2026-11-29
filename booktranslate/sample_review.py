@@ -20,6 +20,7 @@ COPY = {
         "headers": ("原文与要确认的问题", "候选译法与区别", "当前试阅与选择"),
         "term_headers": ("术语与原文语境", "候选译法及出处", "建议与确认状态"),
         "current": "当前译法", "suggestion": "建议", "confirmed": "已确认", "pending": "待确认",
+        "first": "首见写法", "editorial": "译者提议", "custom": "你也可以写下自己的译法或首见标注。",
         "book": "适用于本书同类场景", "passage": "仅此处", "source_link": "查看出处",
     },
     "zh-Hant": {
@@ -33,6 +34,7 @@ COPY = {
         "headers": ("原文與要確認的問題", "候選譯法與差異", "目前試閱與選擇"),
         "term_headers": ("術語與原文語境", "候選譯法及出處", "建議與確認狀態"),
         "current": "目前譯法", "suggestion": "建議", "confirmed": "已確認", "pending": "待確認",
+        "first": "首見寫法", "editorial": "譯者提議", "custom": "你也可以寫下自己的譯法或首見標註。",
         "book": "適用於本書同類場景", "passage": "僅此處", "source_link": "查看出處",
     },
     "en": {
@@ -46,6 +48,7 @@ COPY = {
         "headers": ("Original and question", "Options and differences", "Current draft and decision"),
         "term_headers": ("Term and original context", "Options and sources", "Suggestion and status"),
         "current": "Current draft", "suggestion": "Suggested", "confirmed": "Confirmed", "pending": "Awaiting review",
+        "first": "First mention", "editorial": "Translator's proposal", "custom": "You can supply your own wording or first-mention label.",
         "book": "Similar passages in this book", "passage": "This passage only", "source_link": "View source",
     },
 }
@@ -125,7 +128,8 @@ def _table(parent, caption: str, headers: tuple):
     return etree.SubElement(table, "tbody")
 
 
-def render(body, target: str, source: str, sentences: list[dict], terms: list[dict], draft: dict, guided: bool) -> None:
+def render(body, target: str, source: str, sentences: list[dict], terms: list[dict], draft: dict,
+           guided: bool, empty_reason: str = "") -> None:
     copy = COPY[locale(target)]
     if guided:
         section = etree.SubElement(body, "aside", {"class": "reader-guide"})
@@ -159,17 +163,32 @@ def render(body, target: str, source: str, sentences: list[dict], terms: list[di
             etree.SubElement(current, "p").text = (
                 f'{copy["confirmed"]} · {choice["text"]} · {copy[choice["scope"]]}' if choice else copy["pending"]
             )
+    if empty_reason:
+        section = etree.SubElement(body, "aside", {"class": "name-review"})
+        etree.SubElement(section, "h2").text = copy["term_table"]
+        etree.SubElement(section, "p").text = empty_reason
     if terms:
         section = etree.SubElement(body, "aside", {"class": "name-review"})
+        if terms[0].get("row_id"):
+            etree.SubElement(section, "p").text = copy["custom"]
         table = _table(section, copy["term_table"], copy["term_headers"])
         for item in terms:
             row = etree.SubElement(table, "tr")
             term = etree.SubElement(row, "th", scope="row")
-            etree.SubElement(term, "p").text = item["source"]
+            etree.SubElement(term, "p").text = " · ".join(filter(None, (item.get("row_id"), item["source"])))
             etree.SubElement(term, "p").text = item["reason"]
             if item.get("excerpt"):
                 etree.SubElement(term, "p", lang=source).text = f'{item["paragraph"]} · {item["excerpt"]}'
             listing = etree.SubElement(etree.SubElement(row, "td"), "ul")
+            options = {option["target"]: option["reason"] for option in item.get("options", [])}
+            sourced = {candidate["target"] for candidate in item["candidates"]}
+            if item.get("row_id"):
+                for alternative in (item["current"], item["suggested"]):
+                    if alternative and alternative not in sourced:
+                        options.setdefault(alternative, "")
+            for label, reason in options.items():
+                parts = (label, reason, copy["editorial"] if label not in sourced else "")
+                etree.SubElement(listing, "li").text = " · ".join(filter(None, parts))
             for candidate in item["candidates"]:
                 for evidence in candidate["evidence"]:
                     entry = etree.SubElement(listing, "li")
@@ -182,6 +201,8 @@ def render(body, target: str, source: str, sentences: list[dict], terms: list[di
             etree.SubElement(status, "p").text = f'{copy["current"]} · {item["current"]}'
             if item["suggested"]:
                 etree.SubElement(status, "p").text = f'{copy["suggestion"]} · {item["suggested"]}'
+            for variant in item.get("first_mention", []):
+                etree.SubElement(status, "p").text = f'{copy["first"]} · {variant["source"]} → {variant["text"]}'
             etree.SubElement(status, "p").text = (
                 f'{copy["confirmed"]} · {item["decision"]}' if item["decision"] else copy["pending"]
             )

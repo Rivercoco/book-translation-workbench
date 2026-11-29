@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import glossary, names
+from . import __version__, glossary, names
 from .draft import export_draft, records
 from .epub_preflight import require_source_ready
 from .formats import validate_output
 from .markup import visible_text
-from .util import canonical_json, read_json, sha256_text, token_estimate, write_json
+from .util import canonical_json, read_json, sha256_file, sha256_text, token_estimate, write_json
 
 NOTE_KINDS = ("continuity", "voice", "idiom")
-REVIEW_KINDS = (*NOTE_KINDS, "meaning", "style")
+REVIEW_KINDS = (*NOTE_KINDS, "meaning", "style", "omission")
+REVIEW_PRIORITIES = ("blocking", "review", "signal", "sample")
+ACTIONABLE = {"clause_object", "number", "date", "unit", "untranslated"}
 CONTEXT_TOKENS = 900
 DRAFT_SOURCE_TOKENS = 2200
 
@@ -209,6 +211,23 @@ def _finding(pid: str, kind: str, note: str, source: dict, target: str,
             "fingerprint": _hash([source["source_hash"], target, policy])}
 
 
+def revision(project: Path, manifest: dict) -> str:
+    """Identify the source, translation and conventions a QA result covers."""
+    authored = records(project) if (manifest.get("translation_profile") or {}).get("provider") == "draft" else {}
+    chapters = []
+    for chapter in manifest.get("chapters", []):
+        cid = chapter["id"]
+        # Include rendered and source records even when a newer exchange draft
+        # exists. A stale rendered chapter must still fail the next check.
+        paths = [project / "work" / group / (cid + ".json") for group in ("text", "translations")]
+        chapters.append([cid, *(sha256_file(path) if path.is_file() else None for path in paths)])
+    state = _state(project)
+    return _hash([__version__, manifest.get("book"), manifest.get("source_preflight"), manifest.get("translation_profile"),
+                  manifest.get("workflow", {}).get("style"), manifest.get("stage") == "glossary_frozen",
+                  manifest.get("glossary_version"), glossary.load(project), names.config(project),
+                  chapters, authored, state.get("flags"), state.get("decisions")])
+
+
 def queue(project: Path, *, qa_report: dict | None = None) -> list[dict]:
     """Combine policy changes, explicit editorial flags and current QA findings."""
     manifest, rows = _project(project)
@@ -219,21 +238,35 @@ def queue(project: Path, *, qa_report: dict | None = None) -> list[dict]:
     watched = [row for row in rows if row["id"] in baseline and row["id"] in written]
     policies = _policies(project, manifest, watched) if watched else {}
     items = {}
+    omission_excerpts: dict[str, set[str]] = {}
     for pid, current in policies.items():
         for key, value in current.items():
             if baseline[pid].get(key) != value:
                 note = {"style": "项目文风已更新，请核对既有译文。",
                         "terminology": "本段适用的术语或首见标注已更新，请核对既有译文。"}[key]
                 item = _finding(pid, key, note, index[pid], written[pid], policy=value)
-                items[item["id"]] = item
+                items[item["id"]] = dict(item, priority="review")
     for flag in state.get("flags", []):
         pid, kind = flag["paragraph"], flag["kind"]
         if pid in index and index[pid]["source_hash"] == flag["source_hash"]:
-            item = _finding(pid, kind, flag["note"], index[pid], written.get(pid, ""))
+            excerpt = flag.get("source_excerpt", "")
+            initial = flag.get("initial_target")
+            item = _finding(pid, kind, flag["note"], index[pid], written.get(pid, ""), key=excerpt,
+                            policy=initial or "")
+            item["priority"] = "blocking" if initial else "review"
+            if excerpt:
+                item["source_excerpt"] = excerpt
+                if kind == "omission":
+                    omission_excerpts.setdefault(pid, set()).add(excerpt)
             items[item["id"]] = item
     report = qa_report if qa_report is not None else read_json(project / "qa.json", {}) or {}
-    for risk in [*report.get("semantic_risks", []), *report.get("semantic_samples", [])]:
+    samples = report.get("semantic_samples", [])
+    for risk in [*report.get("semantic_risks", []), *samples]:
         pid = risk["id"]
+        if risk["code"] == "clause_object" and any(excerpt in risk["note"] for excerpt in omission_excerpts.get(pid, ())):
+            # A source-linked editorial finding supersedes the matching
+            # heuristic cue. Other possible omissions in the paragraph stay.
+            continue
         if pid in index and pid in written:
             # Old QA files lack these hashes. Verify excerpts when possible;
             # a fresh QA report also covers rendered first-mention annotations.
@@ -243,6 +276,8 @@ def queue(project: Path, *, qa_report: dict | None = None) -> list[dict]:
                                 or risk.get("target") != visible_text(written[pid])):
                 continue
             item = _finding(pid, risk["code"], risk["note"], index[pid], written[pid], policy="qa")
+            item["priority"] = "review" if risk["code"] in ACTIONABLE else (
+                "sample" if risk["code"] in {"speaker", "action"} else "signal")
             items[item["id"]] = item
     for item in items.values():
         decision = state.get("decisions", {}).get(item["id"], {})
@@ -253,18 +288,38 @@ def queue(project: Path, *, qa_report: dict | None = None) -> list[dict]:
     return sorted(items.values(), key=lambda item: (order[item["paragraph"]], item["kind"], item["id"]))
 
 
-def flag(project: Path, paragraph: str, kind: str, note: str) -> dict:
-    _, rows = _project(project)
+def flag(project: Path, paragraph: str, kind: str, note: str, *,
+         source_excerpt: str | None = None, confirmed: bool = False) -> dict:
+    manifest, rows = _project(project)
     row = next((r for r in rows if r["id"] == paragraph), None)
     if row is None or not note.strip():
         raise ValueError("provide an existing paragraph ID and a nonempty review note")
     state = _state(project)
     flags = state.setdefault("flags", [])
     entry = {"paragraph": paragraph, "kind": kind, "note": note.strip(), "source_hash": row["source_hash"]}
+    if source_excerpt is not None:
+        if not source_excerpt.strip() or source_excerpt not in _text(row):
+            raise ValueError("the cited source excerpt must occur in the specified original paragraph")
+        entry["source_excerpt"] = source_excerpt
+    if confirmed:
+        target = _matching_targets([row], _targets(project, manifest)).get(paragraph)
+        if kind not in {"omission", "meaning"} or not source_excerpt or not target:
+            raise ValueError("a confirmed defect needs an omission or meaning type, a source excerpt and an existing translation")
+        entry["initial_target"] = _hash(" ".join(visible_text(target).split()))
+    if source_excerpt:
+        # Keep one finding per source span and category. A repeat after
+        # correction replaces it and will need review of the new draft.
+        for old in flags:
+            if (old["paragraph"], old["kind"], old.get("source_excerpt")) == (paragraph, kind, source_excerpt):
+                if old.get("initial_target") and not confirmed:
+                    raise ValueError("resolve the confirmed defect instead of replacing it with an advisory flag")
+        flags[:] = [item for item in flags if (item["paragraph"], item["kind"], item.get("source_excerpt"))
+                    != (paragraph, kind, source_excerpt)]
     if entry not in flags:
         flags.append(entry)
         write_json(_file(project), state)
-    return {"id": _finding(paragraph, kind, entry["note"], row, "")["id"], "paragraph": paragraph}
+    return {"id": _finding(paragraph, kind, entry["note"], row, "", key=source_excerpt or "")["id"],
+            "paragraph": paragraph}
 
 
 def resolve(project: Path, item_id: str, note: str) -> dict:
@@ -272,9 +327,38 @@ def resolve(project: Path, item_id: str, note: str) -> dict:
     if item is None or not note.strip():
         raise ValueError("provide a current review ID and a nonempty decision")
     state = _state(project)
+    if item["priority"] == "blocking":
+        initial = next(flag["initial_target"] for flag in state["flags"]
+                       if (flag["paragraph"], flag["kind"], flag.get("source_excerpt")) ==
+                       (item["paragraph"], item["kind"], item["source_excerpt"]))
+        if not item["target"] or _hash(" ".join(item["target"].split())) == initial:
+            raise ValueError("revise the translation before resolving a confirmed defect")
     state.setdefault("decisions", {})[item_id] = {"fingerprint": item["fingerprint"], "note": note.strip()}
     write_json(_file(project), state)
     return {"id": item_id, "status": "resolved"}
+
+
+def _ready_action(project: Path, manifest: dict, pending: list[dict], receipt: dict) -> tuple[str, str]:
+    """Decide the next closeout step from the current QA and delivery receipt."""
+    live = revision(project, manifest)
+    report = read_json(project / "qa.json", {}) or {}
+    if report.get("revision") != live or report.get("partial"):
+        return "qa", "run_full_qa"
+    if any(item["priority"] == "blocking" for item in pending):
+        return "review", "fix_confirmed_defects"
+    if report.get("structural_errors") or report.get("terminology_errors"):
+        return "review", "fix_qa_errors"
+    if report.get("confirmed_defects"):
+        return "qa", "run_full_qa"
+    if any(item["priority"] == "review" for item in pending):
+        return "review", "verify_priority_findings"
+    files = receipt.get("files", [])
+    edition = manifest.get("book", {}).get("output_edition") or "target-only"
+    hashes = receipt.get("sha256", {})
+    if (receipt.get("revision") == live and receipt.get("edition") == edition and files
+            and all(Path(path).is_file() and sha256_file(Path(path)) == hashes.get(path) for path in files)):
+        return "complete", "deliver"
+    return "build", "export_requested_editions"
 
 
 def resume(project: Path, count: int, output: Path | None) -> dict:
@@ -294,22 +378,31 @@ def resume(project: Path, count: int, output: Path | None) -> dict:
               "style": manifest.get("workflow", {}).get("style", ""),
               "sample": trial.get("status"), "policy": manifest.get("workflow", {}).get("sample_policy"),
               "route": "api" if route == "openai" else "draft",
-              "written": len(written), "total": len(rows), "pending_reviews": len(pending_review), "batch": None}
+              "written": len(written), "total": len(rows), "pending_reviews": len(pending_review), "batch": None,
+              "guided": bool(manifest.get("workflow", {}).get("guided")), "wait_reason": None}
     if route == "openai":
         result["api_model"] = profile["model"]
     if not translate.glossary_frozen(manifest):
-        result["phase"] = "glossary"
+        result.update(phase="glossary", next_action="prepare_glossary")
         return result
-    if sample.pending(project):
-        result.update(phase="sample", sample="needs_review" if trial.get("status") == "approved" else trial.get("status"))
+    if sample.pending(project) or (result["guided"] and result["policy"] == "auto"
+                                   and not sample.current_preview(project, trial)):
+        ready = trial.get("status") == "ready" and sample.current_preview(project, trial)
+        result.update(phase="sample", sample="needs_review" if trial.get("status") == "approved" else trial.get("status"),
+                      next_action="request_trial_approval" if ready else "prepare_trial",
+                      wait_reason="trial_approval" if ready else None)
         result["sample_ids"] = [row["id"] for row in trial.get("rows", [])]
-        if trial.get("status") == "ready":
-            result["sample_files"] = [str(path) for name in ("sample.html", "sample-glossary.csv")
+        if ready:
+            result["sample_files"] = [str(path) for name in ("sample.html", "sample-glossary.csv", "sample-glossary.json")
                                       if (path := project / "out" / name).is_file()]
         return result
     offset = next((i for i, row in enumerate(rows) if row["id"] not in written), None)
     if offset is None:
-        result["phase"] = "review" if pending_review else "qa"
+        receipt = read_json(project / "work" / "delivery.json", {}) or {}
+        phase, action = _ready_action(project, manifest, pending_review, receipt)
+        result.update(phase=phase, next_action=action)
+        if phase == "complete":
+            result["files"] = receipt["files"]
         return result
     chapter = rows[offset]["id"].split(":")[0]
     selected = []
@@ -341,7 +434,7 @@ def resume(project: Path, count: int, output: Path | None) -> dict:
     terms = glossary.glossary_lines(hits)
     terms.extend(f"{source} => {target}" for row in selected
                  for source, target in plan.get(row["id"], {}).get("terms", []))
-    result.update(phase="translate", batch={
+    result.update(phase="translate", next_action="translate_batch" if result["route"] == "draft" else "continue_api", batch={
         "chapter": chapter, "ids": [row["id"] for row in selected], "neighbors": context,
         "terms": list(dict.fromkeys(terms)), "notes": context_notes(project, selected, limit=remaining),
         "source_tokens_estimated": source_tokens, "optional_context_tokens_limit": CONTEXT_TOKENS,
