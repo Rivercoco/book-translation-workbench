@@ -190,11 +190,15 @@ def record(project: Path, rows: list, *, allow_web: bool = False) -> dict:
     return {"new": new, "duplicates": len(accepted) - new, "total": len(observations)}
 
 
-def shortlist(project: Path, rows: list) -> dict:
-    """Select only the terms whose choice materially changes this trial."""
+def shortlist(project: Path, rows: list, *, empty_reason: str | None = None) -> dict:
+    """Screen the whole book and retain the terms that need a reader's choice."""
     manifest = _manifest(project)
     if not isinstance(rows, list) or len(rows) > MAX_REVIEW:
         raise ValueError(f"provide at most {MAX_REVIEW} shortlisted names")
+    if empty_reason is not None:
+        empty_reason = _field({"reason": empty_reason}, "reason")
+        if rows:
+            raise ValueError("an empty-list reason is only valid with an empty shortlist")
     config = names.config(project)
     seen, saved = set(), []
     paragraphs = {p["id"]: p.get("text") or p["marked"]
@@ -212,37 +216,67 @@ def shortlist(project: Path, rows: list) -> dict:
             paragraph = next((pid for pid, text in paragraphs.items() if pattern.search(text)), "")
         if not (match := pattern.search(paragraphs.get(paragraph, ""))):
             raise ValueError("shortlisted source does not occur at the chosen paragraph: " + source)
-        saved.append({"source": source, "reason": _field(row, "reason"), "paragraph": paragraph,
-                      "excerpt": _excerpt(paragraphs[paragraph], *match.span()),
-                      "suggested": _field(row, "suggested", optional=True, limit=160)})
+        entry = {"source": source, "reason": _field(row, "reason"), "paragraph": paragraph,
+                 "excerpt": _excerpt(paragraphs[paragraph], *match.span()),
+                 "suggested": _field(row, "suggested", optional=True, limit=160)}
+        options = row.get("options", [])
+        if not isinstance(options, list) or len(options) > 4 or any(not isinstance(item, dict) for item in options):
+            raise ValueError("provide at most four wording options for each term")
+        if options:
+            entry["options"] = [{"target": _field(item, "target", limit=160), "reason": _field(item, "reason")}
+                                for item in options]
+            if len({item["target"] for item in entry["options"]}) != len(options):
+                raise ValueError("wording options must be distinct")
+        saved.append(entry)
     state = _state(project)
     state["shortlist"] = saved
+    state["empty_reason"] = empty_reason or ""
     write_json(_file(project), state)
     return {"shortlist": saved}
+
+
+def screening(project: Path) -> tuple[bool, str]:
+    """Distinguish an intentionally empty list from skipping the screening."""
+    state = _state(project)
+    reason = state.get("empty_reason", "")
+    return bool(state.get("shortlist") or reason), reason
 
 
 def review(project: Path, source: str = "") -> list[dict]:
     """Return compact review data, keeping quotations and local paths private."""
     state = _state(project)
     config = names.config(project)
+    guided = _manifest(project).get("workflow", {}).get("guided", False)
+    entities = {form["source"]: (entity, form) for entity in config["entities"] for form in entity["forms"]}
     selected = [{"source": source, "reason": "", "suggested": "", "paragraph": "", "excerpt": ""}] if source else state.get("shortlist", [])
     observations = defaultdict(list)
     for item in state.get("observations", {}).values():
         observations[item["source"].casefold()].append(item)
     result = []
-    for item in selected:
+    for index, item in enumerate(selected, 1):
         form = _form(config, item["source"])
         choices = defaultdict(list)
         for candidate in observations[form["source"].casefold()]:
             choices[candidate["target"]].append(
                 {field: candidate[field] for field in ("id", "kind", "label", "locator", "context", "edition")}
                 | ({"url": candidate["reference"]} if candidate["kind"] == "web" else {}))
-        result.append({**item, "current": form["target"], "decision": form["provenance"].get("decision", ""),
-                       "candidates": [{"target": target, "evidence": evidence} for target, evidence in choices.items()]})
+        row = {**item, "current": form["target"], "decision": form["provenance"].get("decision", ""),
+               "candidates": [{"target": target, "evidence": evidence} for target, evidence in choices.items()]}
+        if guided:
+            entity, _ = entities[form["source"]]
+            # Show the rule for each role. The entity's first matched source
+            # form determines which one will actually be rendered.
+            row.update(row_id=f"T{index}", first_mention=[
+                {"source": variant["source"], "text": variant["target"] +
+                 names._first_mention(entity, variant, config["annotation"])}
+                for variant in entity["forms"] if variant["role"] != "alias" or variant == form
+            ])
+        result.append(row)
     return result
 
 
-def decide(project: Path, source: str, target: str, note: str, evidence_id: str = "") -> dict:
+def decide(project: Path, source: str, target: str, note: str, evidence_id: str = "", *,
+           first_mention: dict | None = None) -> dict:
     """Save the reader's selected wording without discarding alternatives."""
     from .editorial import checkpoint
 
@@ -259,6 +293,13 @@ def decide(project: Path, source: str, target: str, note: str, evidence_id: str 
     else:
         detail = {"kind": "user", "reference": "reader decision"}
     form.update(target=target, provenance={**detail, "decision": note})
+    if _manifest(project).get("workflow", {}).get("guided"):
+        form["locked"] = True
+    if first_mention is not None:
+        if not isinstance(first_mention, dict):
+            raise ValueError("first-mention rules must map roles to label lists")
+        entity = next(item for item in data["entities"] if form in item["forms"])
+        entity["first_mention"] = {**entity.get("first_mention", {}), **first_mention}
     names.validate_config(project, data)
     # Capture the former paragraph rules before publishing the new target.
     checkpoint(project)

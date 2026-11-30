@@ -26,7 +26,8 @@ def language_tag(tag: str) -> str:
 
 
 def start(project: Path, source: Path, target: str, references: list[Path], *,
-          edition: str | None = None, sample_policy: str | None = None) -> dict[str, Any]:
+          edition: str | None = None, sample_policy: str | None = None,
+          guided: bool = False) -> dict[str, Any]:
     target = language_tag(target)
     source = source.resolve()
     source_hash = sha256_file(source)
@@ -62,6 +63,10 @@ def start(project: Path, source: Path, target: str, references: list[Path], *,
     if sample_policy:
         workflow["sample_policy"] = sample_policy
     workflow.setdefault("sample_policy", "review")
+    if guided:
+        # Full-book Agent tasks can pick up the saved execution route in a new
+        # session. Standalone CLI callers keep their existing workflow.
+        workflow["guided"] = True
     write_json(project / "manifest.json", manifest)
     return {"resumed": resumed, "book": manifest["book"], "workflow": workflow,
             "ready": manifest.get("source_preflight", {}).get("ready", True)}

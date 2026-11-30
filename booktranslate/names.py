@@ -47,8 +47,9 @@ def validate_config(project: Path, data: dict) -> None:
                 value = form.get(key)
                 if not isinstance(value, str) or not value or value.strip() != value or "\n" in value or "\r" in value:
                     raise ValueError("invalid name form " + key)
-            if form["role"] not in ROLES or not isinstance(form.get("case_sensitive", False), bool):
-                raise ValueError("invalid name form role or case_sensitive value")
+            if (form["role"] not in ROLES or not isinstance(form.get("case_sensitive", False), bool)
+                    or not isinstance(form.get("locked", False), bool)):
+                raise ValueError("invalid name form role, case sensitivity or lock")
             source = form["source"].casefold()
             if source in sources:
                 raise ValueError("name form is assigned more than once: " + form["source"])
@@ -159,7 +160,7 @@ def plan(project: Path, manifest: dict[str, Any], data: dict[str, Any]) -> dict[
                 end_of_match = end
                 entity = entities[eid]
                 pair = (form["source"], form["target"])
-                if entity.get("locked", False):
+                if form.get("locked", entity.get("locked", False)):
                     longer = sorted({other["target"] for other in entity["forms"]
                                      if other["target"] != form["target"] and form["target"] in other["target"]})
                     hits[pair] = (form["target"], longer)

@@ -6,14 +6,14 @@ description: >-
   series terminology, short trials, bilingual editions, and resumable export.
   可使用用户提供的译本、双语书或术语表，交付试译、正式译本和可复用术语表。
 metadata:
-  version: "1.2.2"
+  version: "1.2.3"
 ---
 
 # 书译工坊
 
-For an existing translation project, start with `BT resume --project PATH --json`
-and act on the reported phase. Read [resuming and editorial review](references/editorial.md)
-for saved context, note input and the paragraph review queue.
+For an existing translation project, run `BT resume --project PATH --json`
+and execute its `next_action`. Read [resuming and editorial review](references/editorial.md)
+for continuous execution, saved context and the paragraph review queue.
 
 The user can name the book to translate, attach any optional references and
 specify a target language if desired. For example, “用这两份译本作参考，把《科尔协议》译成简体中文。”
@@ -72,7 +72,7 @@ decision, continue only work that does not depend on that decision.
   after preview (`auto`). Do not infer permission to skip from silence.
 
 ```bash
-BT start BOOK --project PATH --target zh-Hans --reference REFERENCE --output-edition both
+BT start BOOK --project PATH --target zh-Hans --reference REFERENCE --output-edition both --guided
 BT preflight --project PATH
 BT status --project PATH --json
 ```
@@ -126,6 +126,7 @@ this workflow. See [EPUB preflight](references/epub-preflight.md).
 BT sample prepare --project PATH
 # Fill the target fields in out/sample-draft.jsonl for the current-agent route.
 BT draft import PATH/out/sample-draft.jsonl --project PATH
+# For a guided book, screen and shortlist important terms before building.
 BT sample build --project PATH
 ```
 
@@ -147,6 +148,11 @@ trial. Explain the language-specific checks that apply.
 Record explicit decisions, revise the trial, and rebuild it before calling
 `BT sample approve` after the user confirms. Save agreed book-wide style
 with `BT book set --style TEXT` and read it when continuing.
+For a guided book, record a whole-book key term shortlist before building
+the trial. Show a separate terminology table in the HTML and in the chat
+when answers are collected there. Use [guided trial review](references/sample-review.md)
+to record the shortlist, evidence, confirmed wording and first-mention rules.
+For trial-only requests, omit `--guided` and stop at the requested trial scope.
 For `auto`, present the trial and glossary and continue. For `skip`, proceed
 directly. Authored trial paragraphs are reusable for the final translation.
 The API trial is cached separately because the full pass uses larger context.
@@ -155,16 +161,25 @@ The API trial is cached separately because the full pass uses larger context.
 
 For authored translation, use `BT resume --out PATH --json` to select the
 next missing paragraphs and recover applicable terms, nearby text and saved
-notes. Import the batch and record only chapter facts or dialogue decisions
+notes. After approval of a full-book trial, proceed to the first batch in
+the same task. After each batch, immediately fetch and act on the next
+action. Send progress as an update and continue working. Use a host's
+existing continuous task capability when available for the authorized scope.
+Stop only after delivery or when work genuinely needs user input or cannot
+continue in the host. Save the checkpoint and report the reason in that case.
+
+Before every import, compare each paragraph with the source for missing
+actors, objects, conditions, causal links and amounts. Import the batch and
+record only chapter facts or dialogue decisions
 that affect later passages, using source paragraph IDs. Preserve intentional
 ambiguity and use prior idiom decisions as contextual examples. The API route
 uses the same applicable notes for its own translation blocks.
 
-After terminology or style changes, use `BT review list --json` to locate
-affected paragraphs. Review against the source and record a decision after
-each correction or verified acceptance. Keep the project if work stops.
-Report exact written, pending-review and untranslated scope when resuming
-or handing off.
+Run full QA when the final batch is imported. Review actionable findings,
+then sample unflagged dialogue, actions and conditions from different parts
+of the book. Record verified omissions with a short original excerpt. See
+[editorial review](references/editorial.md) for the commands and priority
+levels. Resolve each confirmed defect after revision and comparison.
 
 ```bash
 BT qa --project PATH
@@ -174,7 +189,7 @@ BT build --project PATH
 Formal build uses the stored edition choice and enforces completeness,
 markup, terminology and export QA. Present the editions, the complete
 glossary (CSV for reading and JSON for reuse), and the coverage report.
-Call out outstanding quality warnings and retained image pages from the
-report. A preview is a trial artifact. An optional private or public pack
+Call out outstanding quality warnings, the extent of editorial sampling,
+and retained image pages from the report. A preview is a trial artifact. An optional private or public pack
 is a different deliverable. Follow [pack guidance](references/pack-format.md)
 if the user requests one.

@@ -199,11 +199,13 @@ def _review(project: Path) -> tuple[dict, dict, list[dict], list[str], list[dict
     sample_review.check_decisions(sentence_choices, by_id)
     highlights, _ = terms(project, manifest, selected)
     name_review = term_evidence.review(project)
+    empty_reason = term_evidence.screening(project)[1] if manifest.get("workflow", {}).get("guided") else ""
     fingerprint = sha256_text(canonical_json([
         state["rows"], manifest["book"]["target_lang"], rendered, highlights,
         manifest.get("workflow", {}).get("style", ""),
         *([state["idioms"]] if state.get("idioms") else []),
         *([name_review] if name_review else []),
+        *([empty_reason] if empty_reason else []),
         *([sentence_choices] if sentence_choices else []),
     ]))
     return manifest, state, selected, rendered, name_review, fingerprint
@@ -220,6 +222,10 @@ def _safe_tokens(row: dict) -> dict:
 
 def build(project: Path) -> dict:
     manifest, state, selected, rendered, name_review, fingerprint = _review(project)
+    screened, empty_reason = term_evidence.screening(project)
+    guided = manifest.get("workflow", {}).get("guided", False)
+    if guided and not screened:
+        raise ValueError("screen key terms with bt names shortlist or record --empty-reason before building the trial")
     book = manifest["book"]
     target = book["target_lang"]
     bilingual = book.get("output_edition") != "target-only"
@@ -268,14 +274,16 @@ def build(project: Path) -> dict:
     sentence_choices = state.get("sentences", [])
     draft = {row["id"]: visible_text(text) for row, text in zip(selected, rendered, strict=True)}
     sample_review.render(body, target, book.get("source_lang") or "und", sentence_choices, name_review, draft,
-                         guided=manifest.get("workflow", {}).get("sample_policy") == "review")
+                         guided=manifest.get("workflow", {}).get("sample_policy") == "review",
+                         empty_reason=empty_reason if guided else "")
     paths = [project / "out" / name for name in ("sample.html", "sample-glossary.csv", "sample-glossary.json")]
     with ExitStack() as stack:
         for path in paths:
             validate_output(project, path)
         html, csv_path, json_path = [stack.enter_context(atomic_output(path)) for path in paths]
         html.write_bytes(etree.tostring(root, method="html", encoding="utf-8", doctype="<!doctype html>"))
-        count = write_terms(project, manifest, selected, csv_path, json_path, scope="sample")
+        count = write_terms(project, manifest, selected, csv_path, json_path, scope="sample",
+                            extra_forms={item["source"] for item in name_review} if guided else None)
     approved = state.get("status") == "approved" and state.get("fingerprint") == fingerprint
     state.update(status="approved" if approved else "ready", fingerprint=fingerprint)
     write_json(_file(project), state)
@@ -293,6 +301,8 @@ def approve(project: Path) -> dict:
     manifest, state, _, _, name_review, fingerprint = _review(project)
     if state.get("status") not in {"ready", "approved"} or state.get("fingerprint") != fingerprint:
         raise ValueError("build the current sample before approving it")
+    if manifest.get("workflow", {}).get("guided") and not term_evidence.screening(project)[0]:
+        raise ValueError("screen key terms with bt names shortlist before approving the trial")
     if manifest.get("workflow", {}).get("sample_policy") == "review":
         waiting = [row["id"] for row in state.get("sentences", []) if not row.get("decision")]
         if waiting:
@@ -308,6 +318,18 @@ def approve(project: Path) -> dict:
     return {"status": state["status"], "target_lang": manifest["book"]["target_lang"],
             "style": state["approved_style"], "idioms": state.get("idioms", []),
             "sentence_review": state.get("sentences", [])}
+
+
+def current_preview(project: Path, state: dict) -> bool:
+    """Check that the last displayed trial reflects the saved choices."""
+    if state.get("status") not in {"ready", "approved"} or not (project / "out" / "sample.html").is_file():
+        return False
+    try:
+        manifest, _, _, _, _, fingerprint = _review(project)
+        return (fingerprint == state.get("fingerprint")
+                and (not manifest.get("workflow", {}).get("guided") or term_evidence.screening(project)[0]))
+    except ValueError:
+        return False
 
 
 def pending(project: Path) -> bool:

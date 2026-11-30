@@ -98,6 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--target", required=True, help="selected target language tag, e.g. zh-Hant")
     p_start.add_argument("--output-edition", choices=workflow.EDITIONS)
     p_start.add_argument("--sample-policy", choices=workflow.SAMPLE_POLICIES)
+    p_start.add_argument("--guided", action="store_true", help="persist a full-book Agent workflow")
     p_start.set_defaults(func=cmd_start)
 
     p_book = sub.add_parser("book", help="book metadata")
@@ -135,11 +136,14 @@ def build_parser() -> argparse.ArgumentParser:
     listing = reviews.add_parser("list", parents=[common])
     listing.add_argument("--chapter")
     listing.add_argument("--all", action="store_true", help="include resolved findings")
+    listing.add_argument("--priority", choices=editorial.REVIEW_PRIORITIES, help="filter editorial findings by priority")
     listing.set_defaults(func=cmd_review_list)
     flagged = reviews.add_parser("add", parents=[common])
     flagged.add_argument("paragraph")
     flagged.add_argument("--kind", choices=editorial.REVIEW_KINDS, required=True)
     flagged.add_argument("--note", required=True)
+    flagged.add_argument("--source-excerpt", help="exact original excerpt for a confirmed semantic finding")
+    flagged.add_argument("--confirmed", action="store_true", help="block formal export until this defect is resolved")
     flagged.set_defaults(func=cmd_review_add)
     resolved = reviews.add_parser("resolve", parents=[common])
     resolved.add_argument("id")
@@ -281,6 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_nevidence.set_defaults(func=cmd_names_evidence)
     p_nshortlist = nsub.add_parser("shortlist", parents=[common], help="select high-impact terms for the trial")
     p_nshortlist.add_argument("file", type=Path)
+    p_nshortlist.add_argument("--empty-reason", help="explain why screening found no terms to confirm")
     p_nshortlist.set_defaults(func=cmd_names_shortlist)
     p_nreview = nsub.add_parser("review", parents=[common], help="inspect the trial shortlist or one term")
     p_nreview.add_argument("--source", default="")
@@ -290,6 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ndecide.add_argument("target")
     p_ndecide.add_argument("--note", required=True)
     p_ndecide.add_argument("--evidence-id", default="")
+    p_ndecide.add_argument("--first-mention", type=Path, help="JSON mapping of source roles to first-mention labels")
     p_ndecide.set_defaults(func=cmd_names_decide)
 
     p_translate = sub.add_parser("translate", parents=[common], help="translate the book")
@@ -498,7 +504,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     source = args.file.expanduser()
     project = Path(args.project).expanduser().resolve() if args.project else Path(slugify(source.stem)).resolve()
     data = workflow.start(project, source, args.target, [path.expanduser() for path in args.reference],
-                          edition=args.output_edition, sample_policy=args.sample_policy)
+                          edition=args.output_edition, sample_policy=args.sample_policy, guided=args.guided)
     _emit(args, dict(data, project=str(project)), ("resumed " if data["resumed"] else "started ") + str(project))
     return 0
 
@@ -585,6 +591,7 @@ def cmd_notes(args: argparse.Namespace) -> int:
 def cmd_review_list(args: argparse.Namespace) -> int:
     findings = editorial.queue(_find_project(args.project))
     rows = [item for item in findings if (args.all or item["status"] == "pending")
+            and (not args.priority or item["priority"] == args.priority)
             and (not args.chapter or item["paragraph"].startswith(args.chapter + ":"))]
     _emit(args, rows, "\n".join(
         f"{item['id']} {item['paragraph']} {item['kind']} {item['status']} — {item['note']}" for item in rows))
@@ -592,7 +599,8 @@ def cmd_review_list(args: argparse.Namespace) -> int:
 
 
 def cmd_review_add(args: argparse.Namespace) -> int:
-    data = editorial.flag(_find_project(args.project), args.paragraph, args.kind, args.note)
+    data = editorial.flag(_find_project(args.project), args.paragraph, args.kind, args.note,
+                          source_excerpt=args.source_excerpt, confirmed=args.confirmed)
     _emit(args, data, "flagged paragraph " + data["paragraph"] + " for review")
     return 0
 
@@ -827,7 +835,8 @@ def cmd_names_evidence(args: argparse.Namespace) -> int:
 
 
 def cmd_names_shortlist(args: argparse.Namespace) -> int:
-    result = term_evidence.shortlist(_find_project(args.project), read_json(args.file.expanduser()))
+    result = term_evidence.shortlist(_find_project(args.project), read_json(args.file.expanduser()),
+                                     empty_reason=args.empty_reason)
     _emit(args, result, f"shortlisted {len(result['shortlist'])} terms for review")
     return 0
 
@@ -839,7 +848,11 @@ def cmd_names_review(args: argparse.Namespace) -> int:
 
 
 def cmd_names_decide(args: argparse.Namespace) -> int:
-    result = term_evidence.decide(_find_project(args.project), args.source, args.target, args.note, args.evidence_id)
+    first_mention = read_json(args.first_mention.expanduser()) if args.first_mention is not None else None
+    if args.first_mention is not None and not isinstance(first_mention, dict):
+        raise ValueError("first-mention rules must be a JSON object of roles and label lists")
+    result = term_evidence.decide(_find_project(args.project), args.source, args.target, args.note, args.evidence_id,
+                                  first_mention=first_mention)
     _emit(args, result, f"confirmed {result['source']} → {result['target']}")
     return 0
 
@@ -923,8 +936,13 @@ def cmd_sample_build(args: argparse.Namespace) -> int:
 
 
 def cmd_sample_approve(args: argparse.Namespace) -> int:
-    result = sample_mod.approve(_find_project(args.project))
-    _emit(args, result, "sample approved")
+    project = _find_project(args.project)
+    result = sample_mod.approve(project)
+    manifest = read_json(project / "manifest.json", {}) or {}
+    if manifest.get("workflow", {}).get("guided"):
+        next_step = editorial.resume(project, 8, None)
+        result.update(next_action=next_step["next_action"], wait_reason=next_step["wait_reason"])
+    _emit(args, result, "sample approved" + (f' · next: {result["next_action"]}' if "next_action" in result else ""))
     return 0
 
 

@@ -78,6 +78,7 @@ def build_document(
     project_dir: str | Path, output_path: str | Path, bilingual: bool = False, *, preview: bool = False,
     epubcheck: str | Path | None = None, record_build: bool = True,
 ) -> Path:
+    from .editorial import queue
     from .qa import QualityError, run_qa
 
     project = Path(project_dir)
@@ -90,6 +91,12 @@ def build_document(
         result = run_qa(project, for_export=True)
         if not result["ok"]:
             raise QualityError("formal export blocked by QA: " + result["hard"][0] + "; see qa-report.md")
+        if manifest.get("workflow", {}).get("guided"):
+            pending = next((item for item in queue(project, qa_report=result)
+                            if item["priority"] == "review" and item["status"] == "pending"), None)
+            if pending:
+                raise QualityError(f'formal export awaits review of {pending["paragraph"]}: {pending["note"]}; '
+                                   "see bt review list --priority review")
 
     fmt = manifest.get("book", {}).get("format", "epub")
     writers = {"epub": build_book, "txt": build_plain, "md": build_plain, "html": build_html_file}
