@@ -2,9 +2,22 @@
 
 ## Resume from the project
 
-Run `bt resume --project PROJECT --json` in a new conversation. The phase
-indicates sample, glossary, translation, review or QA. Treat the manifest and
-the returned paragraph IDs as the handoff. When the translation route is authored,
+Run `bt resume --project PROJECT --json` at entry and after each imported
+batch. A full-book Agent project starts with `bt start ... --guided`. The
+saved approval authorizes the same task to translate, review and deliver.
+The batch boundary is a checkpoint. Keep working after a progress update.
+A new session can read the project to continue without asking the reader
+to restate the approved scope.
+
+Follow `next_action`: prepare the glossary/trial, obtain the listed trial
+approval, translate the batch, run fresh full QA, address priority findings,
+build the saved editions or deliver the verified output paths. A nonempty
+`wait_reason` identifies a saved reader decision that is genuinely needed.
+If the host loses execution or an input, service or budget blocks progress,
+keep the project and report the specific blocker and checkpoint. Continue
+within existing permissions and saved choices when it becomes available.
+
+Treat the manifest and the returned paragraph IDs as the handoff. When the translation route is authored,
 add `--out BATCH.jsonl` to export only the next contiguous missing rows in
 one chapter. Preserve the IDs, source digests and inline placeholders when
 filling target. The optional context has a 900-token estimate. The source
@@ -82,6 +95,28 @@ A decision covers the paragraph revision and policy at the time of review.
 Later changes reopen the pending item when the finding still applies.
 The formal coverage report carries review statuses. Existing formal
 structural and terminology QA rules continue to govern export.
+
+## Check sentence-level meaning before export
+
+Before each draft import, align clauses by meaning. Check the actor,
+action and affected party first, then conditions, exceptions, comparisons,
+measurements and cause/effect. Allow clauses to be combined or moved, and
+accept clear references to information available in the surrounding text.
+When the text is complete, run `bt qa` before relying on the review queue.
+
+- Use `bt review list --priority review --json` for actionable findings
+  and terminology or style changes. Guided formal export waits for these
+  items to be corrected or accepted against the original.
+- `signal` marks a low-confidence clue such as a difference in negation
+  markers. `sample` marks a suggested comparison. Select samples across
+  the book, including unflagged passages, and report the scope you checked.
+- For an actual omission or meaning error, run
+  `bt review add PARAGRAPH --kind omission --source-excerpt "exact source phrase" --note "Explain what was omitted" --confirmed`.
+  The cited excerpt must occur in that paragraph. Confirmed defects block
+  formal export. Import the correction, compare it against the source,
+  then run `bt review resolve ITEM --note "What the correction restores"`.
+  The program requires a changed translation and reopens a resolution if
+  the relevant translation changes again.
 
 These records live in the project and describe the current book. They are
 separate from the reusable glossary and are omitted from public packs.

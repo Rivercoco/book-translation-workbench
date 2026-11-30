@@ -30,10 +30,14 @@ sentence for readability and whether explaining a technical term would help.
 
 ## Show two short tables
 
-Link the reading sample and sample glossary. The review HTML has guidance
-for tone, wording, and terms. It shows these tables only when they have
-rows. If the chat is where the reader will answer, mirror the relevant rows
-there. Include only short source excerpts from the trial. Use a numbered
+Link the reading sample and sample glossary. Screen the whole book for
+frequent names, ambiguous abbreviations, and conflicts with series references.
+Use short excerpts from the trial for sentence rows and any relevant part of
+the book for term rows. Record a shortlist with `bt names shortlist FILE.json`
+before building a guided trial. If none merit confirmation, pass an empty JSON
+array and explain the screening outcome with `--empty-reason`.
+If the chat is where the reader will answer, mirror the two tables separately.
+Invite the reader to accept all suggestions or correct only chosen rows. Use a numbered
 plain-text list for a screen reader or surface where the table is hard to
 read.
 
@@ -44,9 +48,23 @@ read.
 
 | 术语与原文语境 | 候选译法及出处 | 建议与确认范围 |
 |---|---|---|
-| ONI · 对话中首次提到某机构 | 「ONI」保留对白里的简称。「军情局」更容易辨认机构。用实际参考书名、位置或用户约定说明两者依据。 | 请确认此书的常用写法，并说明首见是否需要解释。 |
+| T1 · ONI · 对话中提到某机构 | 「ONI」保留对白里的简称。「军情局」更容易辨认机构。用实际参考书名、位置或用户约定说明两者依据。 | 正文建议保留 ONI。请另外确认首见是否采用「ONI（Office of Naval Intelligence，海军情报局）」。 |
 
 ## Save the choices
+
+Import provisional forms via `bt names import`, and attach evidence using
+`bt names evidence`. A shortlist row takes `source`, `reason` and optional
+`paragraph`, `suggested`, and `options` (up to four objects with `target`
+and `reason`). The sample table distinguishes proposed wording from sourced
+evidence and previews the current first-mention rule for each source form.
+After the reader chooses, `bt names decide` locks the selected form in a
+guided project. Use `--first-mention FIRST.json` to record confirmed labels
+by source role. For example, `{"short":["$source_full","$target_full"]}`
+stores the full original and translated full name after a short-form body
+target. An empty list asks for no additional labels for that role. Make
+only reader-approved changes. If the full and short forms both need a
+choice for the body, record a decision for each form. Rebuild the trial
+before approving it.
 
 For up to four sentence cases, use `bt sample choices FILE.json` with a JSON
 array. The source excerpt must occur in the selected paragraph. An
